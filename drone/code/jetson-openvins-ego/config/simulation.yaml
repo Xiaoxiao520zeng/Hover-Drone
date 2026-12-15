@@ -1,0 +1,15 @@
+# 仿真与实机共用 openvins/estimator_config.yaml 的 G 组定位参数。
+# 此处只关闭实机计时文件写入，避免仿真再次覆盖定位参数。
+ov_msckf:
+  record_timing_information: false
+
+candidate_ego:
+  manager:
+    max_vel: 0.8
+    max_acc: 0.8
+  optimization:
+    max_vel: 0.8
+    max_acc: 0.8
+  bspline:
+    limit_vel: 0.8
+    limit_acc: 0.8

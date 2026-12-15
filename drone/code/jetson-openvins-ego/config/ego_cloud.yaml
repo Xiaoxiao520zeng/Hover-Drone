@@ -1,0 +1,41 @@
+# global 点云入口共用参数。膨胀距离由对应 launch 显式传入，避免台架值覆盖实机值。
+fsm:
+  flight_type: 1
+  waypoint_num: 0
+  thresh_replan: 1.0
+  thresh_no_replan: 0.5
+  planning_horizon: 10.0
+  planning_horizen_time: 3.0
+grid_map:
+  frame_id: global
+  # 实机每格 12.5 厘米，0.45 米向上取整为每侧四格。
+  resolution: 0.125
+  map_size_x: 14.0
+  map_size_y: 14.0
+  map_size_z: 6.0
+  ground_height: -2.0
+  local_update_range_x: 5.0
+  local_update_range_y: 5.0
+  local_update_range_z: 4.0
+  skip_pixel: 2
+manager:
+  max_vel: 1.2
+  max_acc: 1.0
+  max_jerk: 4.0
+  control_points_distance: 0.25
+  feasibility_tolerance: 0.05
+  planning_horizon: 10.0
+optimization:
+  lambda_smooth: 1.0
+  lambda_collision: 0.5
+  lambda_feasibility: 0.1
+  lambda_fitness: 1.0
+  dist0: 0.5
+  max_vel: 1.2
+  max_acc: 1.0
+
+# 原版读取的额外参数；本候选不接深度/机体里程计硬编码外参链路。
+bspline:
+  limit_vel: 1.2
+  limit_acc: 1.0
+  limit_ratio: 1.1

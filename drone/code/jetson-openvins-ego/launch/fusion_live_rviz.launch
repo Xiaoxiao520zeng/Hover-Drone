@@ -1,0 +1,23 @@
+<launch>
+  <!-- 实机默认保持相机 IMU 参考点，显式开启时改用标称飞控外壳中心。 -->
+  <arg name="use_fc_center" default="false"/>
+  <arg name="obstacles_inflation" default="0.45"/>
+  <arg name="obstacles_inflation_z" default="0.45"/>
+  <include file="$(dirname)/fusion_standard.launch">
+    <arg name="planning" value="true"/>
+    <arg name="use_fc_center" value="$(arg use_fc_center)"/>
+    <arg name="obstacles_inflation" value="$(arg obstacles_inflation)"/>
+    <arg name="obstacles_inflation_z" value="$(arg obstacles_inflation_z)"/>
+  </include>
+  <!-- 上游 waypoint_generator 将 RViz 的 PoseStamped 目标转为原版 EGO 所需的 Path。 -->
+  <node pkg="waypoint_generator" type="waypoint_generator" name="candidate_waypoint_generator" output="screen">
+    <param name="waypoint_type" value="manual-lonely-waypoint"/>
+    <remap from="~odom" to="$(eval '/candidate/odom_fc' if arg('use_fc_center') else '/ov_msckf/odomimu')"/>
+    <remap from="~goal" to="/move_base_simple/goal"/>
+    <remap from="~waypoints" to="/candidate/goal"/>
+  </node>
+  <include file="$(dirname)/candidate_rviz.launch">
+    <arg name="planning" value="true"/>
+    <arg name="rviz_config" value="$(dirname)/../config/candidate_full.rviz"/>
+  </include>
+</launch>

@@ -1,0 +1,29 @@
+%YAML:1.0
+# Template only. Replace both intrinsics and all T_imu_cam rows with numeric values for the rectified cameras.
+# R = rotation entry, t_m = translation in metres. Verify the resolution, distortion model and coefficients.
+cam0:
+  T_imu_cam:
+    - [R, R, R, t_m]
+    - [R, R, R, t_m]
+    - [R, R, R, t_m]
+    - [0.0, 0.0, 0.0, 1.0]
+  cam_overlaps: [1]
+  camera_model: pinhole
+  distortion_model: radtan
+  distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
+  intrinsics: [fx, fy, cx, cy]
+  resolution: [640, 400]
+  rostopic: /oak/left/image_rect
+cam1:
+  T_imu_cam:
+    - [R, R, R, t_m]
+    - [R, R, R, t_m]
+    - [R, R, R, t_m]
+    - [0.0, 0.0, 0.0, 1.0]
+  cam_overlaps: [0]
+  camera_model: pinhole
+  distortion_model: radtan
+  distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
+  intrinsics: [fx, fy, cx, cy]
+  resolution: [640, 400]
+  rostopic: /oak/right/image_rect
