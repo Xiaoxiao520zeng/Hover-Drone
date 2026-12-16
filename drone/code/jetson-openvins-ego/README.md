@@ -47,6 +47,12 @@ root="$PWD"
 
 在 Jetson 物理桌面终端运行 `bash scripts/start_fusion_rviz.sh`。脚本加载两个工作空间、使用本机端口 11331 并启动相机、定位、点云、规划和 RViz。要测试标称飞控中心，可在命令后加 `use_fc_center:=true`。
 
+### 无 GPS 软件飞控仿真
+
+[本机仿真说明](sim/hover_sitl/README.md)包含 ArduCopter SITL、无臂机身模型、纹理墙、OpenVINS 和 EGO 的闭环测试。按说明准备本地软件飞控、MAVLink 模块和标定后，运行 `bash sim/hover_sitl/run.sh wall`。另有悬停、传感器对照和中断退出测试。该入口不接实机。
+
+### 外部仿真与回放
+
 仿真请另开独立终端，使用单独的 ROS master。以下入口等待外部仿真器提供 `/clock`、`/oak/imu/data`、左右目矫正图像和 CameraInfo，以及 `/oak/stereo/image_raw`。也可追加 `bag:=/path/to/sim.bag` 回放包含这些话题和时钟的本地仿真包。
 
 ```bash
@@ -66,7 +72,7 @@ roslaunch --port 11332 "$PWD/launch/sim_candidate.launch" rviz:=true
 
 [串行回放](launch/openvins_serial_baseline.launch)需要显式提供 `bag` 和已创建的 `output_dir`。双杆旧回放使用 `output/avoidance/rod-replay.bag` 作为本地示例路径，航点必须与该次定位原点匹配。
 
-板端开发版本做过带纹理墙仿真。公开副本只做静态检查和文件一致性核对，尚未在新环境重新构建或验证飞行。外部仿真器、数据集、实机录包、运行记录、编译产物和备用 VINS-Fusion 不在本目录。
+发布脚本已在 Jetson 上复用板端工作空间完成无 GPS 纹理墙仿真，未在全新环境重新构建或验证实机飞行。外部仿真器、设备标定原件、数据集、录包、运行记录、编译产物和备用 VINS-Fusion 不在本目录。
 
 ## 源码来源
 

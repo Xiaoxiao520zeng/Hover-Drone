@@ -1,0 +1,52 @@
+"""沿用既有阈值 2 和 5 的统计近似，单位为秒。真值只用于合成观测。"""
+import numpy as np
+import os, json
+def schedule(mode,seed,T):
+    n=int(100*(T+1))
+    r=np.random.RandomState(seed+1024)
+    cam=np.arange(0,T+.001,.05)
+    if mode in ('A','D'):
+        ts=np.arange(n)/100.
+        return ts,ts,cam,cam
+    # 复刻平均采样间隔，只模拟分批到达，采集戳保持不变
+    ts=np.arange(n)/79.15
+    ts+=np.clip(r.normal(0,.00135,n),-.00245,.00245);ts[0]=0.
+    # 两组相机延时共用，绝不通过改时间戳减延迟
+    cc=cam+np.clip(.034+r.normal(0,.0059,len(cam)),.025,.047)
+    b=5 if mode=='B' else 2
+    idx=np.arange(b-1,n,b)
+    late=np.clip((.0267 if b==5 else .0328)+r.normal(size=len(idx))*(.008 if b==5 else .0057),.005,.061)
+    # 已测图像时刻的等待时间短于无关联分批模型。以两个批次群体拟合条件延迟，属于统计近似。
+    if b==2:
+        aligned=np.unique(np.searchsorted(ts,cam)//b)
+        late=.03735+(late-.0328)*.65
+        late[aligned]-=.0092
+    delivery=np.maximum.accumulate(ts[idx]+late).repeat(b)
+    return ts[:len(delivery)],delivery,cam,cc
+class Feed:
+    def __init__(self,work):
+        self.kind=os.environ.get("PROFILE","batch2")
+        self.seed=int(os.environ.get("SEED","23"))
+        self.mode={'ideal':'A','batch2':'C','batch5':'B','noise':'D','batch2_nobias':'C'}[self.kind]
+        ts,ta,cs,ca=schedule(self.mode,self.seed,90)
+        self.events=sorted([(round(a,9),0,j,round(ts[j],9)) for j,a in enumerate(ta)]
+                          +[(round(a,9),1,j,round(cs[j],9)) for j,a in enumerate(ca)])
+        self.err=np.random.RandomState(self.seed).normal(0,[.022,.015,.0195,.00157,.00131,.00157],(len(ts),6))
+        # 0.27 只代表单个静止方向重力缺口的等效偏置，未做六面标定。
+        if self.kind in ('batch2','batch5'):self.err[:,0]+=.27
+        if self.mode=='A':self.err.fill(0)
+        self.j=0
+        self.clock=-1.
+        self.sent=[]
+        self.work=work
+        (work/'profile.json').write_text(json.dumps(dict(profile=self.kind,seed=self.seed,
+            batch={'B':5,'C':2}.get(self.mode,1),bias=float(self.kind in ('batch2','batch5'))*.27)))
+    def due(self,t):
+        while self.events[self.j][0]<=t+1e-10:
+            now,typ,i,capture=self.events[self.j]
+            assert now>=capture and now>=self.clock
+            self.j+=1
+            self.sent.append([typ,i,capture,now])
+            yield now,typ,i,capture
+    def save(self):
+        np.savetxt(self.work/'delivery.csv',self.sent,delimiter=',',header='type_0imu_1stereo,index,capture_s,delivery_s',fmt='%.9f')
