@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sdf version="1.9">
+  <model name="hover_drone_no_arm">
+    <static>true</static>
+    <link name="base_link">
+      <!-- FLU, metres. Origin on centreline at the lowest ends of the motor shafts. -->
+      <visual name="structure">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://hover_drone_no_arm/meshes/structure.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="avionics">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://hover_drone_no_arm/meshes/avionics.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="harness">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://hover_drone_no_arm/meshes/harness.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_front_right">
+        <pose>0.090156 -0.090156 0.01133 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://hover_drone_no_arm/meshes/prop_a.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_rear_left">
+        <pose>-0.090156 0.090156 0.01133 0 0 -2.9845130209</pose>
+        <geometry>
+          <mesh>
+            <uri>model://hover_drone_no_arm/meshes/prop_a.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_front_left">
+        <pose>0.090156 0.090156 0.01133 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://hover_drone_no_arm/meshes/prop_b.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_rear_right">
+        <pose>-0.090156 -0.090156 0.01133 0 0 2.9845130209</pose>
+        <geometry>
+          <mesh>
+            <uri>model://hover_drone_no_arm/meshes/prop_b.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <!-- Simplified geometry for placement. No flight dynamics or individual wire collisions. -->
+      <collision name="bottom_deck">
+        <pose>0 0 0.03663 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.175 0.175 0.004</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="upper_deck">
+        <pose>0 0 0.14663 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.175 0.175 0.004</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="battery">
+        <pose>0 0 0.06482 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.16024 0.0528 0.0651</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="computer_and_mount">
+        <pose>-0.00174 -0.04855 0.09013 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.0961 0.0399 0.103</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="power_modules">
+        <pose>0 0.045 0.06088 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.139 0.0435 0.0445</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="power_splitter">
+        <pose>-0.0645 0.0468 0.10188 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.017 0.02 0.0375</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="speed_controller">
+        <pose>0.0006 0 0.13883 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.038 0.048 0.0116</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="flight_controller">
+        <pose>-0.01948 0 0.16809 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.0766 0.0655 0.03892</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="camera">
+        <pose>0.06958 0 0.16338 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.0313 0.097 0.0295</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="camera_adapter">
+        <pose>0.07652 0.01353 0.14098 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.0126 0.0256 0.0153</size>
+          </box>
+        </geometry>
+      </collision>
+      <!-- The four propeller collisions represent full swept discs even when the visuals are stationary. -->
+      <collision name="post_front_right">
+        <pose>0.077898 -0.077898 0.09163 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.004</radius>
+            <length>0.106</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="mount_front_right">
+        <pose>0.090156 -0.090156 0.03663 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.022</radius>
+            <length>0.004</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="bell_front_right">
+        <pose>0.090156 -0.090156 0.0261 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.01598</radius>
+            <length>0.01706</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="shaft_front_right">
+        <pose>0.090156 -0.090156 0.008785 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.00545</radius>
+            <length>0.01757</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="sweep_front_right">
+        <pose>0.090156 -0.090156 0.01151 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.076201</radius>
+            <length>0.00882</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="post_rear_left">
+        <pose>-0.076762 0.076762 0.09163 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.004</radius>
+            <length>0.106</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="mount_rear_left">
+        <pose>-0.090156 0.090156 0.03663 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.022</radius>
+            <length>0.004</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="bell_rear_left">
+        <pose>-0.090156 0.090156 0.0261 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.01598</radius>
+            <length>0.01706</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="shaft_rear_left">
+        <pose>-0.090156 0.090156 0.008785 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.00545</radius>
+            <length>0.01757</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="sweep_rear_left">
+        <pose>-0.090156 0.090156 0.01151 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.076201</radius>
+            <length>0.00882</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="post_front_left">
+        <pose>0.076762 0.076762 0.09163 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.004</radius>
+            <length>0.106</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="mount_front_left">
+        <pose>0.090156 0.090156 0.03663 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.022</radius>
+            <length>0.004</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="bell_front_left">
+        <pose>0.090156 0.090156 0.0261 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.01598</radius>
+            <length>0.01706</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="shaft_front_left">
+        <pose>0.090156 0.090156 0.008785 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.00545</radius>
+            <length>0.01757</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="sweep_front_left">
+        <pose>0.090156 0.090156 0.01151 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.076201</radius>
+            <length>0.00882</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="post_rear_right">
+        <pose>-0.076762 -0.076762 0.09163 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.004</radius>
+            <length>0.106</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="mount_rear_right">
+        <pose>-0.090156 -0.090156 0.03663 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.022</radius>
+            <length>0.004</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="bell_rear_right">
+        <pose>-0.090156 -0.090156 0.0261 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.01598</radius>
+            <length>0.01706</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="shaft_rear_right">
+        <pose>-0.090156 -0.090156 0.008785 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.00545</radius>
+            <length>0.01757</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="sweep_rear_right">
+        <pose>-0.090156 -0.090156 0.01151 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.076201</radius>
+            <length>0.00882</length>
+          </cylinder>
+        </geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>

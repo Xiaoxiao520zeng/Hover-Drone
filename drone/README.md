@@ -7,6 +7,7 @@
 | 机体结构、搭载、电路和接线资料 | [design/](design/README.md) |
 | 飞控与板卡接口、板间连接 | [接口登记](design/board-interfaces.md)、[线路表](design/wiring.csv) |
 | 飞控配置、机载程序及任务代码 | [code/](code/README.md) |
+| 无机械臂机身的 Gazebo 静态模型、预览与导入方法 | [code/gazebo/](code/gazebo/README.md) |
 | 本组物料清单 | [bom.csv](bom.csv) |
 
 BOM 是需求清单：“计划”为需选型的需求项，“候选”为已有资料中的参考项，“已确认”为已明确的选择；采购、库存和验收状态另行登记；数量为设计需求，X25 Evo 和 Jetson Orin 各按单机 1 套规划，不表示已有库存。
