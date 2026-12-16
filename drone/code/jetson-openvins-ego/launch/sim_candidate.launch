@@ -1,0 +1,61 @@
+<launch>
+  <!-- 使用独立的仿真 master。可接外部 Gazebo，也可用 bag 回放仿真传感器。 -->
+  <arg name="bag" default=""/>
+  <arg name="rate" default="0.5"/>
+  <arg name="rviz" default="false"/>
+  <arg name="planning" default="true"/>
+  <!-- 仅仿真规划默认使用飞控外壳中心。关闭后地图、规划、选点一同退回 IMU。 -->
+  <arg name="use_fc_center" default="true"/>
+  <!-- 定位共用 G 组。此项控制实机规划参数，仍只收仿真传感器。 -->
+  <arg name="use_live_params" default="false"/>
+  <arg name="diagnostic_prefix" default=""/>
+  <param name="/use_sim_time" value="true"/>
+
+  <include file="$(dirname)/openvins_oak.launch">
+    <arg name="camera" value="false"/>
+    <!-- 仿真传感器共享时钟，不套用实机的相机与 IMU 标定时差。 -->
+    <arg name="use_oak_timing" value="false"/>
+  </include>
+  <group if="$(arg planning)">
+    <!-- 仿真深度与右目同光心。这里的仿真录包没有 stereo/camera_info。 -->
+    <group>
+      <remap from="/oak/stereo/camera_info" to="/oak/right/camera_info"/>
+      <include file="$(dirname)/depth_to_global.launch">
+        <arg name="camera_info_topic" value="/oak/right/camera_info"/>
+      </include>
+    </group>
+    <include file="$(dirname)/ego_global_cloud.launch">
+      <arg name="use_fc_center" value="$(arg use_fc_center)"/>
+      <arg name="cloud_topic" value="/candidate/cloud_global"/>
+      <!-- 旧试验上下各一格。实机参数对照使用独立垂直膨胀。 -->
+      <arg name="obstacles_inflation" value="0.45"/>
+      <arg name="obstacles_inflation_z" value="$(eval '0.45' if arg('use_live_params') else 'legacy')"/>
+    </include>
+    <!-- RViz 单目标转为原版 EGO 所需的 Path。仅发布规划结果，不接飞控。 -->
+    <node pkg="waypoint_generator" type="waypoint_generator" name="candidate_waypoint">
+      <param name="waypoint_type" value="manual-lonely-waypoint"/>
+      <remap from="~odom" to="$(eval '/candidate/odom_fc' if arg('use_fc_center') else '/ov_msckf/odomimu')"/>
+      <remap from="~goal" to="/move_base_simple/goal"/>
+      <remap from="~waypoints" to="/candidate/goal"/>
+    </node>
+  </group>
+  <!-- 后加载的私有参数覆盖原始配置，仅影响本次仿真。 -->
+  <rosparam unless="$(arg use_live_params)" command="load" file="$(dirname)/../config/simulation.yaml"/>
+  <!-- 两种模式都不能删除实机上次运行的耗时记录。 -->
+  <param if="$(arg use_live_params)" name="/ov_msckf/record_timing_information" value="false" type="bool"/>
+  <include if="$(arg rviz)" file="$(dirname)/candidate_rviz.launch">
+    <arg name="planning" value="$(arg planning)"/>
+    <arg name="rviz_config" value="$(eval dirname() + '/../config/' + ('candidate_full.rviz' if arg('planning') else 'candidate_localization.rviz'))"/>
+  </include>
+  <!-- 只接收仿真包原有时钟和传感器，避免混入历史位姿、TF、目标或路线。 -->
+  <node if="$(eval arg('bag') != '')" pkg="rosbag" type="play" name="sim_inputs" required="true"
+        args="--delay=3 --rate=$(arg rate) '$(arg bag)' --topics /clock /oak/imu/data
+              /oak/left/image_rect /oak/right/image_rect /oak/left/camera_info
+              /oak/right/camera_info /oak/stereo/image_raw"/>
+  <!-- 新仿真可选填输出路径前缀。仅记录前 90 秒的时钟、IMU 和定位状态，
+       真值由外部仿真提供时一并记录。旧包回放时禁用，不重复保存图像或点云。 -->
+  <node if="$(eval arg('bag') == '' and arg('diagnostic_prefix') != '')"
+        pkg="rosbag" type="record" name="sim_imu_diagnostics" output="screen"
+        args="--lz4 --duration=90 -o '$(arg diagnostic_prefix)'
+              /clock /oak/imu/data /sim/body_truth /ov_msckf/poseimu /ov_msckf/odomimu"/>
+</launch>

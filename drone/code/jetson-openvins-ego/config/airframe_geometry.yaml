@@ -1,0 +1,77 @@
+# 开启 use_fc_center 时，换算节点只读取 nominal_geometry，外廓不自动改动地图。详见 ../AIRFRAME-FRAMES.md。
+# 原点为 X25 EVO 外壳几何中心。按机头方向看，X 向前、Y 向左、Z 向上，长度均为米。
+reference: x25_evo_case_center
+axes: [forward, left, up]
+mass_kg: 2.0  # 整机，不计额外抓取负载
+flight_controller:
+  model: CUAV X25 EVO
+  firmware_family: ArduPilot
+  jetson_link: Ethernet
+  mounted_level: true
+  arrow_forward: true
+  top_face_up: true
+  mounting: screwed_to_baseplate_with_spacer
+  case_length_width_height_m: [0.0765, 0.04545, 0.0322]
+mechanical_arm:
+  location: top
+  height_measured_when: extended
+  exceeds_horizontal_outline_during_motion: false
+camera:
+  model: OAK-D-PRO-FF
+  board: DM9098
+  revision: R9M2E9
+  mounting: screwed_to_vertical_bracket
+  forward_level_upright: true
+  housing_width_m: 0.097
+  rgb_center_above_housing_bottom_m: 0.0195
+
+# 两个外壳底面共用机架底板上表面为高度基准。67 mm 量至 RGB 前玻璃。
+measurements_m:
+  rgb_front_ahead_of_fc_front: 0.067
+  fc_bottom_above_baseplate: 0.00655
+  camera_bottom_above_baseplate: 0.0
+  camera_bottom_above_fc_bottom: -0.00655  # 相机壳底低于飞控壳底
+  camera_left_overhang: 0.0265
+  camera_right_overhang: 0.0265
+  # 上下两段都从飞控外壳底面量，不能重复加垫片。
+  fc_bottom_to_arm_top: 0.200
+  fc_bottom_to_airframe_bottom: 0.176
+  motor_spacing_fore_aft: 0.180
+  motor_spacing_left_right: 0.180
+  motor_diagonal_fl_rr: 0.255
+  motor_diagonal_fr_rl: 0.255
+
+# D1 为飞控外壳前沿到前电机中心连线的纵向距离。未知时只在仿真中按居中处理。
+simulation_assumptions:
+  d1_measured: false
+  d1_m: 0.05175
+  fc_laterally_centered: true
+
+# 电机间距加标称桨径。斜向实测仅作交叉核对，旧量尺记录见 AIRFRAME-FRAMES.md。
+propeller_sweep_m:
+  diameter: 0.1524  # HQProp 6X4R，6 英寸
+  length: 0.3324
+  width: 0.3324
+  measured_diagonal: 0.405
+
+# 从外壳中心到各边界的正距离。水平方向按居中模型，仅供仿真，未验证实机余量。
+extents_m:
+  front: 0.1662
+  rear: 0.1662
+  left: 0.1662
+  right: 0.1662
+  up: 0.1839
+  down: 0.1921
+  total_height: 0.376
+
+# XYZ 坐标带符号。模型基准为 RGB 前玻璃中心，换算到 imu 后才发布 imu → fc_center。
+nominal_geometry:
+  rgb_front_in_fc_m: [0.10525, 0.0, -0.00315]
+  imu_in_rgb_mechanical_axes_m: [-0.008, -0.037945, -0.00079]
+  imu_in_fc_m: [0.09725, -0.037945, -0.00394]
+  # 将相机 IMU 坐标表达的向量转到飞控外壳的前左上坐标。只适用于现有 ROS 模型。
+  rotation_fc_from_imu:
+    - [0, 0, -1]
+    - [0, -1, 0]
+    - [-1, 0, 0]
+  fc_center_in_imu_m: [-0.00394, -0.037945, 0.09725]

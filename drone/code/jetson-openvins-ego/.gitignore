@@ -1,0 +1,13 @@
+# 本机标定、工作空间产物和板端运行记录
+/config/openvins/kalibr_imucam_chain.yaml
+/dependencies/opencv-4.2/
+/*_ws/build*/
+/*_ws/devel*/
+/*_ws/install*/
+/*_ws/.catkin_workspace
+/*_ws/src/CMakeLists.txt
+/output/
+/build_logs/
+*.log
+*.bag.active
+openvins-timing.txt
