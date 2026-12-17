@@ -11,3 +11,6 @@
 *.log
 *.bag.active
 openvins-timing.txt
+
+# 本地软件飞控及生成的 MAVLink 编解码器
+/dependencies/arducopter-sitl/
