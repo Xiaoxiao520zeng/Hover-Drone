@@ -194,7 +194,7 @@ with socket.socket() as server,socket.socket(type=socket.SOCK_DGRAM) as udp,open
     udp.bind(('127.0.0.1',0))
     udp.settimeout(.15)
     server.bind(('127.0.0.1',0));server.listen(1)
-    args=[str(Path(os.environ['SITL_DIR'])/'arducopter'),'--model','x:hover.json','--defaults',str(here/'copter.parm'),
+    args=[str(Path(os.environ['SITL_DIR'])/'arducopter'),'--model','x:hover.json','--defaults',str(here.parent / "hover_sitl" / "copter.parm"),
           '--home=-35.363261,149.16523,584,0','--slave','1','--rate','1000','--speedup','5','-S',
           '--serial0=tcpclient:127.0.0.1:'+str(server.getsockname()[1]),'--rc-in-port=0']+[
           '--serial%d=none'%n for n in (1,2,3,4,5,6,7,8)]
