@@ -13,6 +13,18 @@ import numpy as np
 cv2.setNumThreads(1)
 work=Path(os.environ['SIMDIR'])
 closed=True
+control=os.environ.get('CONTROL_MODE','legacy')
+if control not in ('legacy','heading','altitude','both'):
+    raise ValueError('CONTROL_MODE 仅支持 legacy / heading / altitude / both')
+heading_follow=control in ('heading','both')
+alt_hold=control in ('altitude','both')
+# 绕墙实测运动方向的变化速度 P95 约 42–50 度/秒。仅供本地仿真跟随使用。
+YAW_GAIN=4.5
+YAW_DAMP=.25
+YAW_PENDING_S=.25
+YAW_PREVIEW_S=.36
+YAW_LIMIT=.95
+TURN_STOP_DEG=65.
 geo=yaml.safe_load(open("config/airframe_geometry.yaml"))
 rig=yaml.safe_load(''.join(open("config/openvins/kalibr_imucam_chain.yaml").readlines()[1:]))
 F=np.array(geo['nominal_geometry']['rotation_fc_from_imu'],float)
@@ -80,9 +92,17 @@ def route(m):
     k=m.order
     b=BSpline(np.array(m.knots),np.array([xyz(p) for p in m.pos_pts]),k)
     tracks.append((sec(m.start_time),b,b.derivative(1),b.derivative(2),b.t[-k-1],sec(rospy.Time.now())))
-def newpose(m):poses.append(sec(m.header.stamp))
+features=[]
+def newpose(m):
+    # poseimu 为视觉更新时刻的 IMU 位姿，记录协方差，不参与控制。
+    c=m.pose.covariance
+    poses.append([sec(m.header.stamp),c[0],c[7],c[14],c[35]])
+def used_features(m):
+    # OpenVINS 该点云按发布时间打戳，只统计更新后保留的点数。
+    features.append([sec(m.header.stamp),m.width*m.height])
 subs=[rospy.Subscriber('/ov_msckf/poseimu',PoseWithCovarianceStamped,newpose,queue_size=100),rospy.Subscriber('/candidate/odom_fc',Odometry,newfc,queue_size=100,tcp_nodelay=True)]
 if closed:
+    subs.append(rospy.Subscriber('/ov_msckf/points_msckf',PointCloud2,used_features,queue_size=50))
     dp=rospy.Publisher('/oak/stereo/image_raw',Image,queue_size=6)
     cp=rospy.Publisher('/oak/right/camera_info',CameraInfo,queue_size=6)
     gp=rospy.Publisher('/move_base_simple/goal',PoseStamped,queue_size=1)
@@ -126,6 +146,7 @@ last_t=0.
 frame=0
 est=[]
 cmd=[]
+controls=[]
 target=np.array([4.6,0.,1.])
 # 仅在这个独立的仿真中使用，读取已启动的 EGO 上限，避免两端重复设置不同速度。
 max_speed=float(rospy.get_param('/candidate_ego/manager/max_vel'))
@@ -185,19 +206,74 @@ def begin(t):
     goal.pose.position.x,goal.pose.position.y,goal.pose.position.z=target
     gp.publish(goal);sent=t
     return True
-def track(t,link,boot):
-    global last_cmd,arrived
+def fresh_altitude(link,boot):
+    # 高度流请求 5 Hz。控制端不沿用心跳的 3 秒超时。
+    return (link.altitude is not None and np.isfinite(link.altitude)
+            and 0 <= boot-link.samples.get('GLOBAL_POSITION_INT',-np.inf) <= .6)
+
+def yaw_command(t,error,omega_z):
+    # 仅补偿近几帧已发出而机头尚未转完的角度，避免把同一误差重复加到指令。
+    # 历史使用仿真时间；控制间断后清空补偿。机体角速度左转为正，指令右转为正。
+    pending=0.
+    end=t
+    for row in reversed(controls[-6:]):
+        if end-row[0]>.075 or end<=t-YAW_PENDING_S:break
+        pending+=row[3]*(end-max(row[0],t-YAW_PENDING_S))
+        end=row[0]
+    return float(np.clip(YAW_GAIN*(error-pending)+YAW_DAMP*omega_z,-YAW_LIMIT,YAW_LIMIT))
+
+# 仅影响机头跟随对照。原地转向时冻结目标方向，禁止追赶继续走时的旧轨迹。
+turn_heading=None
+hold_point=None
+await_route=False
+
+def hold_for_route(t,link,boot,heading,height,p):
+    global turn_heading,await_route
+    error=heading-turn_heading
+    error=np.arctan2(np.sin(error),np.cos(error))
+    yaw_rate=0.
+    if not await_route:
+        if abs(error)>np.deg2rad(3):
+            yaw_rate=yaw_command(t,error,fc[-1][14])
+        elif t>tracks[-1][0]+tracks[-1][4]+.05:
+            # EGO 的 EXEC_TRAJ 重规划从旧样条切入。等它自然结束后再用里程计起算。
+            if not begin(t):return 'cannot renew trajectory'
+            await_route=True
+            print('renew goal after turn',t,'at',p)
+    elif t-sent>3.:
+        return 'no fresh trajectory'
+    down=float(np.clip(1.1*(height-target[2]),-.30,.30)) if alt_hold else 0.
+    link.velocity(boot,down=down,yaw_rate=yaw_rate)
+    controls.append([t,height,boot-link.samples.get('GLOBAL_POSITION_INT',-np.inf),yaw_rate,1])
+    cmd.append([t,len(tracks),*hold_point,*p,0.,0.,down,t-fc[-1][0],t-clouds[-1][0]])
+
+def track(t,link,boot,alt0):
+    global last_cmd,arrived,turn_heading,hold_point,await_route
     if t-last_cmd<.04999:return
     last_cmd=t
     if not fc or not 0<=t-fc[-1][0]<=.16:return 'stale odometry'
     if not clouds or t-clouds[-1][0]>.35:return 'stale cloud'
+    if alt_hold and not fresh_altitude(link,boot):return 'stale altitude'
     if not tracks:
         link.velocity(boot)
         return 'no trajectory' if t-sent>3. else None
     hist=fc[-N_HISTORY:]
     p,v,*_=feedback_state(hist,t,'ca')
     st,b,bv,_,duration,received=tracks[-1]
-    if t>st+duration+.5 and np.linalg.norm(p-target)>.25:return 'expired trajectory'
+    # 本场景只验证 1 m 定高绕墙，三维越障仍用原控制模式。
+    height=link.altitude-alt0 if fresh_altitude(link,boot) and alt0 is not None else np.nan
+    distance=p-target
+    if alt_hold:distance[2]=height-target[2]
+    heading=Rotation.from_quat(hist[-1][8:12]).as_euler('xyz')[2]
+    if turn_heading is not None:
+        if not await_route or st<sent or received<sent or st>t:
+            return hold_for_route(t,link,boot,heading,height,p)
+        # 时间新、起点也近才允许恢复平移，过期保护和到点标准保持原样。
+        if np.linalg.norm(b(0)-p)>.25:return 'new route start too far'
+        print('resume after turn',t,'route',st,'start gap',np.linalg.norm(b(0)-p))
+        turn_heading=None
+        await_route=False
+    if t>st+duration+.5 and np.linalg.norm(distance)>.25:return 'expired trajectory'
     u=np.clip(t-st,0,duration)
     desired=b(u)
     # 样条速度前馈 + 位置误差反馈。世界前左上转为水平机头前右下。
@@ -206,21 +282,55 @@ def track(t,link,boot):
     if lead>0 and 0<=t-st<duration:
         ref_v[:2]=bv(min(u+lead,duration))[:2]
     speed=ref_v+1.1*(desired-p)
-    speed*=min(1.,max_speed/max(1.e-9,np.linalg.norm(speed)))
-    speed[2]=np.clip(speed[2],-.4,.4)
-    heading=Rotation.from_quat(hist[-1][8:12]).as_euler('xyz')[2]
+    if alt_hold:
+        # 先算独立高度指令，再给水平速度分配余量，VIO 的 z 不参与限速。
+        speed[2]=np.clip(1.1*(target[2]-height),-.30,.30)
+        xy_max=np.sqrt(max(0.,max_speed**2-speed[2]**2))
+        speed[:2]*=min(1.,xy_max/max(1.e-9,np.linalg.norm(speed[:2])))
+    else:
+        speed*=min(1.,max_speed/max(1.e-9,np.linalg.norm(speed)))
+        speed[2]=np.clip(speed[2],-.4,.4)
     body=Rotation.from_euler('z',-heading).apply(speed)*[1,-1,-1]
     if not np.isfinite(body).all():return 'invalid speed'
-    link.velocity(boot,*body)
+    yaw_rate=0.
+    # 机头跟随同一条样条的前视切线，不追逐位置纠偏造成的侧移和末端反向刹车。
+    if heading_follow and np.hypot(*body[:2])>=.08:
+        # 机头响应快于平移，独立选择较短的前视时间。末端减速时跟随实测速度，低速清零。
+        tangent=bv(min(u+YAW_PREVIEW_S,duration))[:2] if 0<=t-st<duration else np.zeros(2)
+        if np.linalg.norm(distance)<.5 and np.linalg.norm(tangent)<.25:
+            tangent=v[:2]
+    else:
+        tangent=np.zeros(2)
+    if np.linalg.norm(tangent)>=.08:
+        error=heading-np.arctan2(tangent[1],tangent[0])
+        error=np.arctan2(np.sin(error),np.cos(error))
+        # 短弯连续跟随；近终点小幅刹车修正不触发重新规划。
+        if abs(error)>np.deg2rad(TURN_STOP_DEG) and np.linalg.norm(distance)>.5:
+            turn_heading=heading-error
+            hold_point=p.copy()
+            arrived=None
+            print('turn in place',t,'error deg',np.rad2deg(error))
+            return hold_for_route(t,link,boot,heading,height,p)
+        yaw_rate=yaw_command(t,error,hist[-1][14])
+    link.velocity(boot,*body,yaw_rate=yaw_rate)
+    controls.append([t,height,boot-link.samples.get('GLOBAL_POSITION_INT',-np.inf),yaw_rate,0])
     cmd.append([t,len(tracks),*desired,*p,*body,t-hist[-1][0],t-clouds[-1][0]])
-    if np.linalg.norm(p-target)<.18 and np.linalg.norm(v)<.22:
+    if np.linalg.norm(distance)<.18 and np.linalg.norm(v)<.22:
         if arrived is None:arrived=t
         if t-arrived>=.55:return 'goal'
     else:arrived=None
 def save():
     feed.save()
+    if heading_follow:
+        (work/'steering.txt').write_text(f'{YAW_GAIN} {YAW_LIMIT} {TURN_STOP_DEG}\n')
+        (work/'yaw_damping.txt').write_text(str(YAW_DAMP))
+        (work/'yaw_pending_s.txt').write_text(str(YAW_PENDING_S))
+        (work/'yaw_preview_s.txt').write_text(str(YAW_PREVIEW_S))
     for name,data,label in [('sensor',sensor_path,'t,x,y,z'),('fc',fc,'t,x,y,z,vx,vy,vz,arrive,qx,qy,qz,qw,wx,wy,wz'),('reference',est,'t,x,y,z'),
             ('commands',cmd,'t,plans,tx,ty,tz,x,y,z,forward,right,down,odom_age,cloud_age'),
+            ('controls',controls,'t,fc_relative_altitude,alt_age,yaw_rate,turn_or_wait'),
+            ('visual',poses,'t,variance_x,variance_y,variance_z,variance_yaw'),
+            ('msckf',features,'publish_t,retained_points'),
             ('routes',[[v[0],v[4],v[5]] for v in tracks],'t,duration,arrival')]:
         np.savetxt(work/(name+'.csv'),data,delimiter=',',header=label)
     print('ROS totals',len(poses),len(fc),len(clouds),len(tracks),len(cmd))

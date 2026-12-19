@@ -9,7 +9,7 @@ dirs=()
 failed=0
 for seed in "$@"; do
   [[ "$seed" =~ ^[0-9]+$ ]] || exit 2
-  for choice in ideal batch2 batch5; do
+  for choice in ideal noise rate79 noise79 batch2_nobias batch2 batch5; do
     echo "start $choice $seed"
     if PROFILE="$choice" SEED="$seed" bash run.sh wall >"$batch/console-$choice-$seed.txt" 2>&1; then
       dir=$(head -1 "$batch/console-$choice-$seed.txt")

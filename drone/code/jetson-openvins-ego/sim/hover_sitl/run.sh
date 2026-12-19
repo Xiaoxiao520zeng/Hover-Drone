@@ -5,7 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/../.."
 case "${1:-}" in hover|wall) ;; *) echo '使用 bash run.sh hover 或 bash run.sh wall'; exit 2;; esac
 export PROFILE="${PROFILE:-batch2}" SEED="${SEED:-23}"
-case "$PROFILE" in ideal|batch2|batch5|noise|batch2_nobias) ;; *) exit 2;; esac
+case "$PROFILE" in ideal|batch2|batch5|noise|batch2_nobias|rate79|noise79) ;; *) exit 2;; esac
 [[ "$SEED" =~ ^[0-9]+$ ]] || exit 2
 export CAMERA_PATH="${CAMERA_PATH:-matched}" LEAD_S="${LEAD_S:-0.5}"
 case "$CAMERA_PATH" in raw|matched) ;; *) exit 2;; esac

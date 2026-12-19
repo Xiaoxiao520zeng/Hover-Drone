@@ -84,14 +84,14 @@ class SitlLink:
         self.codec.command_long_send(self.system, mav.MAV_COMP_ID_AUTOPILOT1, cmd, 0,
                                      *(list(values) + [0.] * (7 - len(values))))
 
-    def velocity(self, now, forward=0., right=0., down=0.):
+    def velocity(self, now, forward=0., right=0., down=0., yaw_rate=0.):
         if not self.verified(now):
             raise ConnectionError("SITL 遥测过期")
-        # 速度使用水平机首前/右/下，偏航角速度取零，忽略位置、加速度和绝对航向。
+        # 机首前/右/下，偏航角速度右转为正。每次显式发送，停车时默认清零。
         mask = (mav.POSITION_TARGET_TYPEMASK_X_IGNORE | mav.POSITION_TARGET_TYPEMASK_Y_IGNORE |
                 mav.POSITION_TARGET_TYPEMASK_Z_IGNORE | mav.POSITION_TARGET_TYPEMASK_AX_IGNORE |
                 mav.POSITION_TARGET_TYPEMASK_AY_IGNORE | mav.POSITION_TARGET_TYPEMASK_AZ_IGNORE |
                 mav.POSITION_TARGET_TYPEMASK_YAW_IGNORE)
         self.codec.set_position_target_local_ned_send(int(now * 1000) & 0xffffffff, self.system, 1,
                                                        mav.MAV_FRAME_BODY_NED, mask, 0, 0, 0,
-                                                       forward, right, down, 0, 0, 0, 0, 0)
+                                                       forward, right, down, 0, 0, 0, 0, yaw_rate)

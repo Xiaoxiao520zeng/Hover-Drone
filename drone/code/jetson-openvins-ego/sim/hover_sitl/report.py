@@ -9,6 +9,65 @@ if 'result goal' not in log and 'result hover' not in log:
 def read(tag):
     return np.loadtxt(path/(tag+'.csv'),delimiter=',',ndmin=2)
 def rms(x):return float(np.sqrt(np.mean(x*x)))
+def navigation_metrics(f,delta,c,rows):
+    # 导航与降落分别计分，初始机头对准 +X。位置取同一时刻的飞控中心。
+    xy=np.linalg.norm(delta[:,:2],axis=1)
+    metrics=dict(tracking_x_rmse_m=rms(delta[:,0]),tracking_y_rmse_m=rms(delta[:,1]),
+                 tracking_xy_p95_m=float(np.percentile(xy,95)),tracking_xy_max_m=float(xy.max()),
+                 tracking_xy_final_signed_m=delta[-1,:2].tolist(),
+                 tracking_odom_hz=float((len(f)-1)/(f[-1,0]-f[0,0])))
+    for name,limit in [('05',.5),('10',1.)]:
+        bad=np.flatnonzero(xy>limit)
+        metrics['first_xy_over_'+name+'_s']=float(f[bad[0],0]-c[0,0]) if len(bad) else None
+    if not (path/'time_origin.txt').exists():return metrics
+    t0=float((path/'time_origin.txt').read_text())
+    def col(k):return np.array([float(row[k]) for row in rows])
+    stamp=col('t')-t0
+    # SITL 姿态是前右下，统一到 ROS 前左上。用飞控中心位移求运动方向，不用规划速度代替。
+    w,x,y,z=[col(k) for k in ('qw','qx','qy','qz')]
+    yaw=np.unwrap(-np.arctan2(2*(w*z+x*y),1-2*(y*y+z*z)))
+    x,y,z,w=f[:,8:12].T
+    vio_yaw=np.arctan2(2*(w*z+x*y),1-2*(y*y+z*z))
+    def degrees(a):return np.abs(np.rad2deg(np.arctan2(np.sin(a),np.cos(a))))
+    yaw_err=degrees(vio_yaw-np.interp(f[:,0],stamp,yaw))
+    mask=(stamp>=c[0,0]-1e-6)&(stamp<=c[-1,0]+1e-6)
+    xyz=np.column_stack([col(k) for k in 'xyz'])
+    vx,vy=np.gradient(xyz[:,:2],stamp,axis=0).T
+    moving=mask&(np.hypot(vx,vy)>=.08)
+    heading=degrees(yaw[moving]-np.arctan2(vy[moving],vx[moving]))
+    height=xyz[mask,2]-xyz[0,2]
+    metrics.update(vio_yaw_rmse_deg=rms(yaw_err),vio_yaw_max_deg=float(yaw_err.max()),
+                   track_relative_height_min_max_m=[float(height.min()),float(height.max())],
+                   track_height_rmse_m=rms(height-1.),moving_samples=int(moving.sum()),
+                   track_slow_fraction=float(1.-moving.sum()/mask.sum()))
+    if len(heading):
+        metrics.update(heading_median_deg=float(np.median(heading)),heading_max_deg=float(heading.max()),
+                       heading_p95_deg=float(np.percentile(heading,95)))
+        # 固定首尾各一秒定位误差峰值；全程指标仍包含起步、制动，不剔除困难样本。
+        elapsed=stamp[moving]-c[0,0]
+        left=c[-1,0]-stamp[moving]
+        metrics['heading_over_15_s']=float((heading>15.).sum()*np.median(np.diff(stamp)))
+        for phase,valid in [('first',elapsed<1),('middle',(elapsed>=1)&(left>1)),('last',left<=1)]:
+            if valid.any():
+                metrics['heading_'+phase+'_median_deg']=float(np.median(heading[valid]))
+                metrics['heading_'+phase+'_max_deg']=float(heading[valid].max())
+    ctrl=read('controls')
+    assert len(ctrl)==len(c) and np.allclose(ctrl[:,0],c[:,0])
+    metrics.update(yaw_rate_max=float(np.max(abs(ctrl[:,3]))))
+    if ctrl.shape[1]>=5:
+        holding=ctrl[:,4]>0
+        metrics['turn_or_wait_s']=float(np.diff(ctrl[:,0])@holding[:-1])
+        metrics['turn_stops']=int(np.count_nonzero(np.diff(np.r_[0,holding])>0))
+        metrics['renewals']=log.count('renew goal after turn')
+    if np.isfinite(ctrl[:,1:3]).all():
+        metrics.update(altitude_age_max_s=float(ctrl[:,2].max()),
+                       fc_altitude_rmse_m=rms(ctrl[:,1]-np.interp(c[:,0],stamp,xyz[:,2]-xyz[0,2])))
+    for tag,key in [('msckf','msckf_retained_median'),('visual','imu_xy_variance_median_m2')]:
+        data=read(tag)
+        if not data.size:continue
+        data=data[(data[:,0]>=c[0,0])&(data[:,0]<=c[-1,0])]
+        if len(data):metrics[key]=float(np.median(data[:,1] if tag=='msckf' else data[:,1]+data[:,2]))
+    return metrics
 with open(path/'truth.csv') as f:rows=list(csv.DictReader(f))
 hover=[r for r in rows if r['phase']=='hover']
 air=[r for r in rows if r['phase'] in ('hover','track')]
@@ -31,6 +90,12 @@ if any(row['phase']=='track' for row in rows):
     out["max_speed_m_s"]=vmax
     finish=at(c[-1,0])
     tracking=(f[:,0]>=c[0,0])&(f[:,0]<=c[-1,0])
+    out.update(navigation_metrics(f[tracking],delta[tracking],c,rows))
+    # 与执行器反馈误差分开。飞控中心从发出第一条跟随指令到最后一条的水平净位移。
+    out['track_truth_delta_xy_m']=(finish-at(c[0,0]))[:2].tolist()
+    if f[0,0]<=c[0,0] and f[-1,0]>=c[-1,0]:
+        endpoints=np.column_stack([np.interp(c[[0,-1],0],f[:,0],v) for v in f[:,1:3].T])
+        out['track_estimate_delta_xy_m']=(endpoints[1]-endpoints[0]).tolist()
     out.update(tracking_rmse_m=rms(e[tracking]),tracking_max_m=e[tracking].max(),
                tracking_xy_rmse_m=rms(np.linalg.norm(delta[tracking,:2],axis=1)),
                tracking_z_rmse_m=rms(delta[tracking,2]),

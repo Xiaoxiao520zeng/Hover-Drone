@@ -44,6 +44,35 @@ def verify(p):
            odom_p95_ms=1000*np.percentile(c[:,-2],95))
     if ok:
         m=info(p,'metrics')
+        # 对照报告必须可以从同一导航时间段的原始估计和真值重算。
+        active=f[(f[:,0]>=c[0,0])&(f[:,0]<=c[-1,0])]
+        delta=active[:,1:4]-at(active[:,0])
+        assert abs(rms(delta[:,:2])-m['tracking_xy_rmse_m'])<1.e-7
+        if 'control' in profile:
+            controls=read(p,'controls')
+            assert np.allclose(controls[:,0],c[:,0]) and np.isfinite(controls[:,3]).all()
+            limit=.35 if profile['control'] in ('heading','both') else 0.
+            if limit and (p/'steering.txt').exists():
+                gain,limit,stop_deg=np.loadtxt(p/'steering.txt')
+                assert 0<limit<=.95 and 0<stop_deg<90 and gain>0
+                q.update(yaw_gain=gain,yaw_limit=limit,turn_stop_deg=stop_deg)
+                damping=p/'yaw_damping.txt'
+                q['yaw_damping']=float(damping.read_text()) if damping.exists() else 0.
+                pending=p/'yaw_pending_s.txt'
+                q['yaw_pending_s']=float(pending.read_text()) if pending.exists() else 0.
+                preview=p/'yaw_preview_s.txt'
+                if preview.exists():q['yaw_preview_s']=float(preview.read_text())
+            assert np.max(abs(controls[:,3]))<=limit+1.e-8
+            if controls.shape[1]>=5:
+                waiting=controls[:,4]>0
+                assert np.all(c[waiting,8:10]==0)
+                assert m['renewals']==m['turn_stops']==final.count('resume after turn')
+            if profile['control'] in ('altitude','both'):
+                assert np.all((controls[:,2]>=0)&(controls[:,2]<=.6))
+                assert np.allclose(c[:,10],np.clip(1.1*(controls[:,1]-1.),-.30,.30))
+            assert abs(q['imu_hz']-(100 if profile['profile'] in ('ideal','noise') else 79.15))<.1
+            if batch==1:assert np.all(d[:,2]==d[:,3])
+            assert abs(q['stereo_hz']-20.)<.01
         assert m['end_armed']==0 and m['min_wall_gap_m']>0
         assert abs(rms(c[:,2:5]-at(c[:,0]))-m['flight_path_rmse_m'])<1e-7
         q.update(m)

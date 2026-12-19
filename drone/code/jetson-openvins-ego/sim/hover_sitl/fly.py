@@ -68,6 +68,7 @@ def fly(proc,server,udp):
     smooth=np.zeros(3)
     origin=None
     t0=None
+    alt0=None
     result='pending'
     flags=mav.EKF_POS_HORIZ_ABS | mav.EKF_POS_VERT_ABS
     def change(name):
@@ -79,6 +80,7 @@ def fly(proc,server,udp):
         nonlocal result
         result=reason
         print('ending',reason)
+        if phase=='track' and nav.heading_follow:link.velocity(t)
         link.command(t,mav.MAV_CMD_DO_SET_MODE,mav.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,mav.COPTER_MODE_LAND)
         change('land')
     with open(out/'truth.csv','w') as f:
@@ -122,7 +124,10 @@ def fly(proc,server,udp):
             if t>95 or (t-start>55):raise RuntimeError((t,phase,link.acks,link.notice))
             if gap<=0:raise RuntimeError(('墙体包围盒相交',t,part,p))
             # SITL 为整数微秒。去掉浮点减法尾差，避免把同刻里程计当成未来消息。
-            if t0 is None and t>20:t0=t
+            if t0 is None and t>20:
+                t0=t
+                # 记录两套仿真时间的原点，按采集时间对齐真值。
+                (out/'time_origin.txt').write_text(str(t0))
             if t0 is not None:
                 nav.sense(round(t-t0,6),p,B,a,w,lever,smooth+B@lever)
                 external.update(link,t,t0,nav.fc)
@@ -151,17 +156,24 @@ def fly(proc,server,udp):
                 link.command(t,mav.MAV_CMD_COMPONENT_ARM_DISARM,1)
                 change('arm')
             elif phase=='arm' and link.armed:
+                # 定高只用起飞前的飞控相对高度作基准，禁止将真值传给控制器。
+                if nav.alt_hold and not nav.fresh_altitude(link,t):
+                    land('no takeoff altitude')
+                    continue
+                alt0=link.altitude
                 link.command(t,mav.MAV_CMD_NAV_TAKEOFF,0,0,0,0,0,0,1.0)
                 change('climb')
             elif phase in ('climb','hover','track'):
                 if not link.armed or link.mode!=mav.COPTER_MODE_GUIDED:raise RuntimeError('意外退出引导')
-                if phase=='climb' and link.altitude>.90:change('hover')
+                if phase=='climb' and nav.alt_hold and not nav.fresh_altitude(link,t):
+                    land('stale climb altitude')
+                elif phase=='climb' and link.altitude>(alt0 if nav.alt_hold else 0.)+.90:change('hover')
                 elif phase=='hover' and t-start>=3:
                     if not wall:land('hover')
                     elif nav.begin(round(t-t0,6)):change('track')
                     elif t-start>8:land('no odom/cloud')
                 elif phase=='track':
-                    reason=nav.track(round(t-t0,6),link,t)
+                    reason=nav.track(round(t-t0,6),link,t,alt0)
                     if reason:land(reason)
                     elif t-start>22:land('timeout')
             elif phase=='land' and link.mode==mav.COPTER_MODE_LAND and not link.armed:
