@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>R17 · Ø50 mm 圆柱试夹</title>
+<style>
+:root{color-scheme:light;background:#edf4f5;color:#143749;font:16px/1.65 "Microsoft YaHei",sans-serif}body{max-width:1050px;margin:auto;padding:20px}a{color:#076e65}h1{font-size:clamp(24px,4vw,36px);margin:.25em 0 .45em}h2{font-size:21px;margin:0 0 9px}article{border-radius:13px;background:#fff;padding:16px 22px;margin-top:18px}video{display:block;width:100%;max-height:68vh;background:#102e43;border-radius:13px}nav{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}button,select{font:inherit;background:#fff;color:#0b534e;border-radius:6px;border:1px solid #bcd8d6;padding:5px 11px}button{cursor:pointer}button:hover,button[aria-current="step"]{background:#d1f5ed}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #dae5e9}small{color:#496671}.note{padding-left:12px;border-left:4px solid #d9a159}
+</style></head>
+<body>
+<a href="index.html">返回 R17 全部仿真</a>
+<h1>外径 50 mm 圆柱试夹</h1><p>R17 视频采用 0.5° 试探路径。1° 固定步长搜索提前受阻。画面中的下沉以锁扣已入齿为前提。</p>
+<video id="video" src="10.mp4" poster="Cylinder50.jpg" controls autoplay muted loop playsinline preload="auto"></video>
+<nav aria-label="动作片段">
+<button data-time="0">居中接近</button><button data-time="3.6">提前接触</button><button data-time="4.9">夹头让位</button><button data-time="12.5">爪已合围</button><button data-time="14.9">停桨下沉</button>
+<label>倍速 <select id="rate"><option>0.25</option><option>0.5</option><option selected>0.75</option><option>1</option></select></label>
+</nav>
+<article><h2>两种间隙</h2><img style="width:100%" alt="两种间隙的位置与尺寸" src="Cylinder50-Gaps.png">
+<table><thead><tr><th>量的位置</th><th>模型读数</th></tr></thead><tbody>
+<tr><td>两爪各还差 2.5° 时，端视投影的爪尖开口</td><td>约 0.39 mm</td></tr>
+<tr><td>合围至 0° 时，叉与舌之间沿圆柱轴线的名义侧间隙</td><td>每侧 0.30 mm</td></tr>
+<tr><td>合围后，Ø50 mm 水平圆柱上表面到上爪的竖直落座间隙</td><td>约 21.0 mm</td></tr>
+</tbody></table>
+<p><small>2.5° 来自此前 70 mm 水平样枝的合爪余角。0.39 mm 是端视投影开口，用于说明缝的大小。圆柱完全合围时，叉和舌沿轴向错层插合。</small></p>
+</article>
+<article><h2>第一次碰到哪里</h2>
+<p>水平居中的理想圆柱（长 360 mm）先碰到导轨附近，触板差约 0.17 mm。按 0.5° 试探时，夹头轻微俯仰后触板先接触，随后可以合围。这里相差不到 0.3 mm，实物的表面高低和束杆扎带有可能改变接触顺序。</p>
+<p>圆柱水平且方向对正时，向左右各偏 8 mm 的采样点均能合围，偏 9 mm 时合爪碰柱。加密检查里，左右各偏 1 mm 的两个点提前受阻。图上的绿色表示几何合围，实物触发和锁齿仍需台架确认。</p>
+<img style="width:100%" alt="Ø50 mm 圆柱倾角和横偏采样图" src="Cylinder50-Range.png"><p class="note">仿真假设锁扣已入齿，再以固定姿态计算首次落座。实际触板行程、锁齿到位情况和落座冲击待实测。第一次试夹可先用外径均匀的 50 mm 圆管标定，再用捆扎杆束重复。杆束的 50 mm 应量夹持段的外包直径，两条互相垂直的方向都量一次。</p>
+</article>
+<script>
+const player = document.getElementById('video');
+const rate = document.getElementById('rate');
+const chapters = [...document.querySelectorAll('[data-time]')];
+function applyRate() {
+  player.defaultPlaybackRate = Number(rate.value);
+  player.playbackRate = Number(rate.value);
+}
+rate.addEventListener('change', applyRate);
+player.addEventListener('loadedmetadata', applyRate);
+for (const chapter of chapters) {
+  chapter.addEventListener('click', () => {
+    player.currentTime = Number(chapter.dataset.time) + 0.02;
+    player.play().catch(() => {});
+  });
+}
+player.addEventListener('timeupdate', () => {
+  let active = chapters[0];
+  for (const chapter of chapters) {
+    if (Number(chapter.dataset.time) <= player.currentTime) active = chapter;
+  }
+  for (const chapter of chapters) {
+    if (chapter === active) chapter.setAttribute('aria-current', 'step');
+    else chapter.removeAttribute('aria-current');
+  }
+});
+applyRate();
+</script></body></html>
