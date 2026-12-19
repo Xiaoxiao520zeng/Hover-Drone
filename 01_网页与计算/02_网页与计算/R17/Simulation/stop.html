@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>R17｜停桨之后</title><style>body{max-width:1130px;margin:auto;padding:20px;background:#eef4f6;color:#123649;font:16px/1.7 "Microsoft Yahei",sans-serif}h1,h2{margin:6px 0}h1{font-size:28px}h2{font-size:21px}video,img{width:100%;display:block;border-radius:12px}video{max-height:66vh;background:#112e40}article{border-radius:14px;padding:20px;background:white;margin:16px 0}button,select,input{font:inherit;color:#185465;background:white;border:1px solid #bcd2d8;padding:5px 10px;border-radius:6px;margin:4px}button{cursor:pointer}button:hover,.on{background:#116c66;color:white}input{width:78px}label{display:inline-block}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap;text-align:right}td,th{padding:7px;border-bottom:1px solid #dde4e8}th{background:#14394e;color:white}section{overflow:auto}.good{color:#007461}.bad{color:#ac461f}#answer{background:#e8f6f4;padding:14px;font-weight:bold}small{color:#475f71}a{color:#087673}p{margin:9px 0}</style>
+<h1>R17　斜枝对正、停桨落座与滑移</h1>
+<video id="film" playsinline autoplay controls muted loop src="09.mp4"></video>
+<nav id="jump"></nav>
+慢放<select id="rate"><option>0.25</option><option>0.5</option><option selected>0.75</option><option>1</option></select>倍　<span id="tip"></span>
+<article><h2>停桨后，沿树枝会不会滑？</h2>
+<p>先选一个几何工况，再修改假设。计算结果随输入变化，视频固定使用画面中的参数。</p>
+<select id="case"></select><br>
+<label>总质量 kg<input type=number id="mass" value="2.5" step=".1" min=".1" max="10"></label>
+<label>静摩擦系数 μs<input id="mu" type=number min="0" step=".01" value=".15"></label>
+<label>附加法向力 N<input id="pre" type=number min="0" step="1" value="0"></label>
+<p id="answer"></p><p id="impact"></p>
+<small>附加法向力指夹臂压紧后提供的额外等效正压力，不可代入棘爪小簧或球座弹簧的力。未实测时按零计算。摩擦系数是情景输入，非树皮实测值。</small></article>
+<article><h2>12 组斜枝联动测试</h2><p>每组从圆盘 0°、上平台水平开始。绿色仅代表合围且满足简化静摩擦条件，不证明锁牢或承重。表中角度为度，距离为毫米，力为牛。</p>
+<section><table><thead><tr><th>枝径</th><th>坡度</th><th>初始错角</th><th>圆盘转角</th><th>平台俯仰</th><th>竖直落座</th><th>沿枝力</th><th>最低 μs</th><th>模型判定</th></tr></thead><tbody id="body"></tbody></table></section>
+<p>同一直径也会因分叉、局部弯曲或接触点变化出现不同结果。不能在两条通过记录之间直接插值。</p></article>
+<article><h2>计算依据与边界</h2>
+<p><b>① 接触与回正。</b> 每步在圆盘和俯仰方向搜寻 1° 邻近姿态，包括两轴同时变化。枝面投影网格 0.25 mm，俯仰搜索 ±18°、圆盘搜索 ±45°。令 H 为刚好接触时树枝相对夹头的高度，固定上推力 2 N。选择每单位角位移能量下降最多且 H 不增加的方向。</p>
+<p>ΔE = 2ΔH + Δ[Σ½k(38−Lᵢ)² + 1.5696 zᶜ] + 8|Δψ|，单位 N·mm。ψ 用弧度，8 N·mm 为假设的转盘阻力矩。活动头按 160 g、重心相对球心 x = −21.21、z = 29 mm 估算。Lᵢ 为上下簧座距离，初长 25.2、25、29、29 mm，k = 0.263687 N/mm。到达触板后每 0.5° 检查合爪路径。</p>
+<p><b>② 下沉。</b> 假定已入齿、姿态固定、推力瞬间归零。从树枝上表面到闭合夹臂的最小竖直间隙 h 估算首次接触。时间 t = √(2h/g)，速度 v = √(2gh)，势能 mgh，h 用米。未算停桨余推、接触后再俯仰、摆动、塑料变形和止挡峰值。间隙不是坠落高度保证。</p>
+<p><b>③ 沿枝滑移。</b> 局部看成匀直斜面。沿枝力 mg|sinθ|，等效支撑 mg cosθ + N附，静摩擦上限 μs × 等效支撑。滑动后 a = g(|sinθ| − μk cosθ) − μk N附/m。第 2 段假设 μk = 0.12，约 1.40 m/s²，约 0.29 秒滑过 60 mm。仅截取滑移开头，未追踪后续枝形变化、碰撞或脱落。<a href="https://openstax.org/books/physics/pages/5-4-inclined-planes">斜面摩擦公式</a></p>
+<p><b>④ 实测判据。</b> 用独立防坠支撑在低位台架复现夹持姿态，分别测试干湿树皮、偏载、反复开合。测量沿枝开始滑移的总切向力，比较表中的沿枝力，并另验落座冲击、锁齿回退及枝干强度。未通过试验前不作停桨依据。</p></article>
+<script>
+const rows=[[52, 15, 30, 22, 16, 14.564339275270044, 0], [32, 0, 0, 0, 0, 38.5872782873508, 0], [52, -12, -24, -3, -5, 1000000, 3.5], [52, 0, 0, 0, 0, 18.008766862781542, 0], [52, 8, 20, 11, 9, 15.119764536844585, 0], [52, 8, 30, 20, 10, 1000000, 50], [52, 10, -20, -11, 11, 16.95417080012014, 0], [52, 12, 0, 0, 13, 17.837761088086566, 0], [52, 12, 24, 15, 14, 13.951846075177158, 0], [52, 12, 35, 26, 14, 13.951846075177158, 0], [52, 18, 35, 32, 18, 1000000, 50], [52, 25, 30, 30, 18, 1000000, 50]],$=k=>document.getElementById(k),v=$('film'),choices=$('case');
+let starts=[0,20,40,60];['8°  转盘与四簧','15°  停桨下滑','32 mm  细枝下沉','18°  受阻中止'].forEach((t,i)=>{let b=document.createElement('button');b.textContent=t;b.onclick=()=>{v.currentTime=starts[i]+.01;v.play()};$('jump').append(b)});
+v.ontimeupdate=()=>[...$('jump').children].forEach((b,i)=>b.classList.toggle('on',v.currentTime>=starts[i]&&v.currentTime<(starts[i+1]||100)));
+v.onplaying=()=>$('tip').textContent='';v.onloadedmetadata=$('rate').onchange=()=>v.playbackRate=+$('rate').value;v.defaultPlaybackRate=v.playbackRate=.75;v.play().catch(()=>$('tip').textContent='若未自动播放，请在画面内按播放键。');
+rows.forEach(([n,a,y],i)=>choices.add(new Option(n+' mm　坡度 '+a+'°　水平错角 '+y+'°',i)));
+function update(){let m=+$('mass').value,u=+$('mu').value,p=+$('pre').value;if(!(m>0&&u>=0&&p>=0))return;
+$('body').innerHTML=rows.map(([n,a,y,r,b,h,stop],i)=>{let t=Math.abs(a)*Math.PI/180,F=m*9.81*Math.sin(t),N=m*9.81*Math.cos(t)+p,ok=stop===0&&u*N>=F,msg=stop===50?'未触板':stop?'合爪差 '+stop+'°':ok?'满足静摩擦条件':'预计滑移';
+if(i===+choices.value){$('answer').textContent=msg+'　｜　沿枝力 '+F.toFixed(2)+' N，静摩擦上限 '+(u*N).toFixed(2)+' N，差额 '+(u*N-F).toFixed(2)+' N。'+(stop?'未合围，不能停桨。':'最低 μs 为 '+(F/N).toFixed(3)+'。');
+$('impact').textContent=stop?'':('预计落座 '+h.toFixed(1)+' mm，约 '+(1000*Math.sqrt(.002*h/9.81)).toFixed(0)+' ms 后接触，速度 '+Math.sqrt(.01962*h).toFixed(2)+' m/s，势能变化 '+(.00981*m*h).toFixed(3)+' J。')}
+return '<tr class="'+(ok?'good':'bad')+'">'+[n,a,y,r,b,stop?'—':h.toFixed(1),F.toFixed(2),stop?'—':(F/N).toFixed(3),msg].map(x=>'<td>'+x+'</td>').join('')+'</tr>'}).join('')}
+for(let id of ['case','mass','mu','pre'])$(id).oninput=update;update()
+</script></html>
