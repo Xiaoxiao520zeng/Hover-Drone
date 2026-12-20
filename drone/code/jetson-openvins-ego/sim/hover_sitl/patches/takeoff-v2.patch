@@ -1,0 +1,34 @@
+diff --git a/libraries/SITL/SIM_Aircraft.cpp b/libraries/SITL/SIM_Aircraft.cpp
+index 6343344..beb77b3 100644
+--- a/libraries/SITL/SIM_Aircraft.cpp
++++ b/libraries/SITL/SIM_Aircraft.cpp
+@@ -714,9 +714,10 @@ void Aircraft::update_dynamics(const Vector3f &rot_accel)
+     Vector3f accel_earth = dcm * accel_body;
+     accel_earth += Vector3f(0.0f, 0.0f, GRAVITY_MSS);
+ 
+-    // if we're on the ground, then our vertical acceleration is limited
+-    // to zero. This effectively adds the force of the ground on the aircraft
+-    if (on_ground() && accel_earth.z > 0) {
++    // NED 向上为负。离地判定区内若仍向上，保留向下的减速度，避免触地后微小余速一直累积。
++    // 静止和下降时仍由地面提供支撑，后面的限位会处理本步内回落触地的情况。
++    const bool rising = ground_behavior == GROUND_BEHAVIOR_NO_MOVEMENT && velocity_ef.z < 0.0f;
++    if (on_ground() && accel_earth.z > 0 && !rising) {
+         accel_earth.z = 0;
+     }
+ 
+@@ -746,7 +747,14 @@ void Aircraft::update_dynamics(const Vector3f &rot_accel)
+             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SIM Hit ground at %f m/s", velocity_ef.z);
+             last_ground_contact_ms = AP_HAL::millis();
+         }
+-        position.z = -(ground_level + frame_height - home.alt * 0.01f + ground_height_difference());
++        const double ground_z = -(ground_level + frame_height - home.alt * 0.01f + ground_height_difference());
++        // NED 向上为负。起飞时每步可能上升不足 1 mm，反复吸回地面会积累虚假的上升速度。
++        // 仅保留已越过地面且仍向上的位移；触地、下落和其他地面模式沿用原来的限位。
++        const bool lifting = ground_behavior == GROUND_BEHAVIOR_NO_MOVEMENT &&
++                             velocity_ef.z < 0.0f && position.z < ground_z;
++        if (!lifting) {
++            position.z = ground_z;
++        }
+ 
+         // get speed of ground movement (for ship takeoff/landing)
+         float yaw_rate = 0;
