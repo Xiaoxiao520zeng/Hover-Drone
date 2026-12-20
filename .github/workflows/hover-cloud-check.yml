@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hover-cloud-${{ github.ref }}
+  group: hover-cloud-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[geometry-only]') }}
   cancel-in-progress: true
 jobs:
   geometry:
@@ -24,7 +24,9 @@ jobs:
           pip install --quiet numpy pyyaml
           python drone/code/jetson-openvins-ego/sim/hover_sitl/geometry.py
           python .github/hover-check/contact.py
+          python .github/hover-check/r17.py
   build:
+    if: ${{ !contains(github.event.head_commit.message, '[geometry-only]') }}
     strategy:
       fail-fast: false
       matrix:

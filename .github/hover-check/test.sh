@@ -25,4 +25,5 @@ for spec in hover:ideal:23 wall:ideal:23 wall:batch2:23 wall:batch2:71 wall:batc
         if [[ ! -s "$result/truth.csv" ]]; then break; fi
     fi
 done
+python3 /ws/.github/hover-check/review.py output/hover_sitl
 exit "$failures"
