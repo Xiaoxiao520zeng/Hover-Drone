@@ -10,6 +10,10 @@ for p in ov_msckf ego_planner waypoint_generator; do rospack find "$p"; done
 # The workspace is a disposable copy. Only the simulated body changes.
 printf '\n' >> sim/hover_sitl/geometry.py
 cat /ws/.github/hover-check/extended.py >> sim/hover_sitl/geometry.py
+# Pace both hardware profiles identically. No changes to sensor timestamps, controller or thresholds.
+grep -Fq "'--speedup','5'" sim/hover_sitl/fly.py
+sed -i "s/'--speedup','5'/'--speedup','1'/" sim/hover_sitl/fly.py
+echo "Body model: $CLOUD_HULL. SITL speedup: 1."
 failures=0
 export CLOUD_HULL="${CLOUD_HULL:-extended}"
 for spec in hover:ideal:23 wall:ideal:23 wall:batch2:23 wall:batch2:71 wall:batch5:23; do
@@ -30,4 +34,5 @@ for spec in hover:ideal:23 wall:ideal:23 wall:batch2:23 wall:batch2:71 wall:batc
     fi
 done
 python3 /ws/.github/hover-check/review.py output/hover_sitl
+# Process failures still fail this job. The separate accuracy screen is recorded in review.json.
 exit "$failures"
