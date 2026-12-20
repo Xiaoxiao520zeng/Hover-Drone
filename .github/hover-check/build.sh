@@ -2,11 +2,13 @@
 set -eo pipefail
 export DEBIAN_FRONTEND=noninteractive
 cd /ws/drone/code/jetson-openvins-ego
-if [[ "$1" == copter ]]; then
+if [[ "$1" == copter || "$1" == original ]]; then
     apt-get -o Acquire::Retries=3 update -qq
     apt-get install -qq -y --no-install-recommends git ca-certificates build-essential python3 python3-dev python3-future python3-empy python3-lxml python3-numpy python3-pexpect python3-setuptools python3-yaml python3-pip pkg-config libtool libxml2-dev libxslt1-dev zlib1g-dev
-    mkdir -p dependencies/arducopter-sitl
-    dest=$PWD/dependencies/arducopter-sitl
+    out=dependencies/arducopter-sitl
+    if [[ "$1" == original ]]; then out=dependencies/arducopter-control; fi
+    mkdir -p "$out"
+    dest=$PWD/$out
     (
         mkdir /ap && cd /ap
         git init -q
@@ -14,13 +16,21 @@ if [[ "$1" == copter ]]; then
         git fetch -q --depth=1 origin 92b0cd788ec29406f26c6f9c31d5ceedbd1cc538
         git checkout --detach FETCH_HEAD
         git submodule update --init --recursive --jobs 4 --depth=1 modules/waf modules/mavlink modules/DroneCAN/DSDL modules/DroneCAN/pydronecan modules/DroneCAN/dronecan_dsdlc modules/DroneCAN/libcanard modules/gtest modules/gsoap
+        if [[ "$1" == copter ]]; then
+            fix=/ws/drone/code/jetson-openvins-ego/sim/hover_sitl/ardupilot-4.6.3-liftoff.patch
+            git apply --check "$fix"
+            git apply "$fix"
+            git diff --check
+            git diff --stat
+            sha256sum "$fix" > "$dest/liftoff-patch.sha256"
+        fi
         python3 waf configure --board sitl --no-submodule-update --disable-tests
         python3 waf copter -j4 > /ap/build.log 2>&1 || { tail -100 /ap/build.log; exit 1; }
         tail -10 /ap/build.log
         cp build/sitl/bin/arducopter "$dest/"
         python3 modules/mavlink/pymavlink/tools/mavgen.py --lang=Python3 --wire-protocol=2.0 -o "$dest/sitl_mav.py" modules/mavlink/message_definitions/v1.0/ardupilotmega.xml
     )
-    tar cf /ws/.built/copter.tar dependencies/arducopter-sitl
+    tar cf "/ws/.built/$1.tar" "$out"
     exit
 fi
 bash /ws/.github/hover-check/ros-deps.sh

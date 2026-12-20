@@ -1,0 +1,19 @@
+diff --git a/libraries/SITL/SIM_Aircraft.cpp b/libraries/SITL/SIM_Aircraft.cpp
+--- a/libraries/SITL/SIM_Aircraft.cpp
++++ b/libraries/SITL/SIM_Aircraft.cpp
+@@ -746,7 +746,14 @@ void Aircraft::update_dynamics(const Vector3f &rot_accel)
+             GCS_SEND_TEXT(MAV_SEVERITY_INFO, "SIM Hit ground at %f m/s", velocity_ef.z);
+             last_ground_contact_ms = AP_HAL::millis();
+         }
+-        position.z = -(ground_level + frame_height - home.alt * 0.01f + ground_height_difference());
++        const double clamp_z_ned = -(ground_level + frame_height - home.alt * 0.01f + ground_height_difference());
++        // On the multicopter skid model the 1 mm contact band must not
++        // discard upward displacement while retaining upward velocity (NED).
++        // Keep the original landing clamp and always prevent penetration.
++        if (ground_behavior != GROUND_BEHAVIOR_NO_MOVEMENT ||
++            velocity_ef.z >= 0.0f || position.z > clamp_z_ned) {
++            position.z = clamp_z_ned;
++        }
+ 
+         // get speed of ground movement (for ship takeoff/landing)
+         float yaw_rate = 0;
