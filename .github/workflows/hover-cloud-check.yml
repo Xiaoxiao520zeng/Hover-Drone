@@ -1,0 +1,26 @@
+name: Hover cloud check
+on:
+  push:
+    branches: [codex/hover-cloud-check]
+permissions:
+  contents: read
+concurrency:
+  group: hover-cloud-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  geometry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check model, nominal dimensions, contact and timing
+        run: |
+          nproc
+          free -h
+          python3 -m venv "$RUNNER_TEMP/check"
+          source "$RUNNER_TEMP/check/bin/activate"
+          pip install --quiet numpy pyyaml
+          python drone/code/jetson-openvins-ego/sim/hover_sitl/geometry.py
+          python .github/hover-check/contact.py
