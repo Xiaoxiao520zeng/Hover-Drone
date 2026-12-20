@@ -47,6 +47,7 @@ def check(path):
     data={'case':path.name,'complete':('result goal' if iswall else 'result hover') in log}
     v=json.loads((path/'verification.json').read_text())
     data["hull_m"]=metadata["size_m"]
+    data["camera"]=metadata["camera"]
     data['no_gps']=(v['gps_max_fix']==0 and v['params'].get('GPS1_TYPE')==v['params'].get('GPS2_TYPE')==0
         and v['params'].get('SIM_GPS_DISABLE')==v['params'].get('SIM_GPS2_DISABLE')==1 and bool(v['external']))
     if (path/'metrics.json').is_file(): data.update(json.loads((path/'metrics.json').read_text()))

@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hover-cloud-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[geometry-only]') }}
+  group: hover-validation-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[geometry-only]') }}
   cancel-in-progress: true
 jobs:
   geometry:
@@ -78,6 +78,9 @@ jobs:
         run: |
           docker build -f .github/hover-check/Dockerfile -t hover-test .github/hover-check
           docker run --rm --network none -e CLOUD_HULL=${{ matrix.hull }} --shm-size=1g -v "$PWD:/ws" -w /ws hover-test bash .github/hover-check/test.sh
+      - name: Summarize measured errors and clearance
+        if: always()
+        run: python3 .github/hover-check/summary.py >> "$GITHUB_STEP_SUMMARY"
       - name: Retain generated observations
         if: always()
         uses: actions/upload-artifact@v4

@@ -1,6 +1,9 @@
 #!/bin/bash
 set -eo pipefail
 cd drone/code/jetson-openvins-ego
+# The simulation creates private mktemp directories as root inside Docker.
+# Make only the generated, synthetic evidence readable by the hosted artifact uploader.
+trap 'if test -d output/hover_sitl; then chmod -R a+rX output/hover_sitl; fi' EXIT
 for archive in /ws/.built/*.tar; do tar xf "$archive"; done
 python3 /ws/.github/hover-check/rig.py
 source /opt/ros/noetic/setup.bash
@@ -11,17 +14,20 @@ for p in ov_msckf ego_planner waypoint_generator; do rospack find "$p"; done
 printf '\n' >> sim/hover_sitl/geometry.py
 cat /ws/.github/hover-check/extended.py >> sim/hover_sitl/geometry.py
 # Pace both hardware profiles identically. No changes to sensor timestamps, controller or thresholds.
-grep -Fq "'--speedup','5'" sim/hover_sitl/fly.py
-sed -i "s/'--speedup','5'/'--speedup','1'/" sim/hover_sitl/fly.py
-echo "Body model: $CLOUD_HULL. SITL speedup: 1."
+echo "Body model: $CLOUD_HULL. Repository default pacing (speedup 5)."
 failures=0
 export CLOUD_HULL="${CLOUD_HULL:-extended}"
-for spec in hover:ideal:23 wall:ideal:23 wall:batch2:23 wall:batch2:71 wall:batch5:23; do
-    IFS=: read -r scenario profile seed <<< "$spec"
+for spec in hover:ideal:23 wall:ideal:23 wall:batch2:23 wall:batch2:71 wall:batch5:23 wall:batch2:23:raw; do
+    IFS=: read -r scenario profile seed camera <<< "$spec"
+    export CAMERA_PATH="${camera:-matched}"
     echo "=== $spec ==="
     status=0
     SEED=$seed PROFILE=$profile timeout -k 70s 205s bash sim/hover_sitl/run.sh "$scenario" || status=$?
     result=$(ls -td output/hover_sitl/"$scenario-$profile-$seed-"* | head -1)
+    if [[ "$CAMERA_PATH" == raw ]]; then
+        mv "$result" "$result-raw"
+        result="$result-raw"
+    fi
     cat "$result/verification.json" || true
     if [[ $status == 0 ]] && python3 sim/hover_sitl/report.py "$result"; then
         echo "COMPLETE $spec"
