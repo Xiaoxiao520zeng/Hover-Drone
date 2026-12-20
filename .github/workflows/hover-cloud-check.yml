@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Check model, nominal dimensions, contact and timing
@@ -24,3 +24,57 @@ jobs:
           pip install --quiet numpy pyyaml
           python drone/code/jetson-openvins-ego/sim/hover_sitl/geometry.py
           python .github/hover-check/contact.py
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [openvins, ego, copter]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        id: saved
+        with:
+          key: hover-focal-v1-${{ matrix.part }}-${{ hashFiles('drone/code/jetson-openvins-ego/open_vins/**','drone/code/jetson-openvins-ego/ego-planner/**','.github/hover-check/build.sh') }}
+          path: .built/${{ matrix.part }}.tar
+      - name: Build in Focal
+        if: steps.saved.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .built
+          image=osrf/ros:noetic-desktop-full
+          if [[ "${{ matrix.part }}" == copter ]]; then image=ubuntu:20.04; fi
+          docker run --rm -v "$PWD:/ws" -w /ws "$image" bash .github/hover-check/build.sh "${{ matrix.part }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.part }}
+          path: .built/${{ matrix.part }}.tar
+          retention-days: 1
+          if-no-files-found: error
+  flight:
+    runs-on: ubuntu-24.04
+    needs: build
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: .built
+      - name: Load ROS and run isolated no-GPS SITL
+        run: |
+          docker build -f .github/hover-check/Dockerfile -t hover-test .github/hover-check
+          docker run --rm --network none --shm-size=1g -v "$PWD:/ws" -w /ws hover-test bash .github/hover-check/test.sh
+      - name: Retain generated observations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hover-results
+          path: drone/code/jetson-openvins-ego/output/hover_sitl/
+          retention-days: 7
+          if-no-files-found: warn

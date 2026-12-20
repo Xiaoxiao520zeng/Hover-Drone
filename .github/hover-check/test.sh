@@ -1,0 +1,28 @@
+#!/bin/bash
+set -eo pipefail
+cd drone/code/jetson-openvins-ego
+for archive in /ws/.built/*.tar; do tar xf "$archive"; done
+python3 /ws/.github/hover-check/rig.py
+source /opt/ros/noetic/setup.bash
+source openvins_ws/devel_opencv42/setup.bash --extend
+source ego_ws/devel_opencv42/setup.bash --extend
+for p in ov_msckf ego_planner waypoint_generator; do rospack find "$p"; done
+failures=0
+for spec in hover:ideal:23 wall:ideal:23 wall:batch2:23 wall:batch2:71 wall:batch5:23; do
+    IFS=: read -r scenario profile seed <<< "$spec"
+    echo "=== $spec ==="
+    status=0
+    SEED=$seed PROFILE=$profile timeout -k 70s 205s bash sim/hover_sitl/run.sh "$scenario" || status=$?
+    result=$(ls -td output/hover_sitl/"$scenario-$profile-$seed-"* | head -1)
+    cat "$result/verification.json" || true
+    if [[ $status == 0 ]] && python3 sim/hover_sitl/report.py "$result"; then
+        echo "COMPLETE $spec"
+    else
+        echo "FAILED $spec exit $status"
+        tail -45 "$result/launch.log" || true
+        tail -20 "$result/sitl.log" || true
+        failures=$((failures+1))
+        if [[ ! -s "$result/truth.csv" ]]; then break; fi
+    fi
+done
+exit "$failures"
