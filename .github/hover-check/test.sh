@@ -7,7 +7,11 @@ source /opt/ros/noetic/setup.bash
 source openvins_ws/devel_opencv42/setup.bash --extend
 source ego_ws/devel_opencv42/setup.bash --extend
 for p in ov_msckf ego_planner waypoint_generator; do rospack find "$p"; done
+# The workspace is a disposable copy. Only the simulated body changes.
+printf '\n' >> sim/hover_sitl/geometry.py
+cat /ws/.github/hover-check/extended.py >> sim/hover_sitl/geometry.py
 failures=0
+export CLOUD_HULL="${CLOUD_HULL:-extended}"
 for spec in hover:ideal:23 wall:ideal:23 wall:batch2:23 wall:batch2:71 wall:batch5:23; do
     IFS=: read -r scenario profile seed <<< "$spec"
     echo "=== $spec ==="

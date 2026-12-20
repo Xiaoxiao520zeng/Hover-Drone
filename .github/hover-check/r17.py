@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 root = Path("01_网页与计算").resolve()
 script = root / '03_网页与计算/R17/work/space-reference.js'
@@ -16,9 +17,10 @@ with TemporaryDirectory() as temp:
     work.mkdir()
     for file in (cyl,rig):
         (work/file.name).symlink_to(file)
-    for slope,yaw,offset in [(0,0,0),(0,0,-6),(0,0,6),(0,0,-12),(0,0,12),(12,25,0),(-12,-25,0),(24,45,12)]:
+    def replay(case):
+        slope,yaw,offset=case
         cmd = ['node',str(script),str(slope),'50','0','0',str(yaw),str(offset),'2','17']
-        result = json.loads(subprocess.check_output(cmd,cwd=temp,timeout=90))
+        result = json.loads(subprocess.check_output(cmd,cwd=temp,timeout=460))
         steps = result['path']
         margin = steps[-1][3]
         print("R17",json.dumps(dict(slope=slope,yaw=yaw,offset=offset,start_margin_mm=steps[0][3],
@@ -27,6 +29,8 @@ with TemporaryDirectory() as temp:
             reaches_at_assumed_mm={str(l):margin>=l for l in [0,.1,.2,.3,.5]})),flush=True)
         if slope==yaw==offset==0:
             assert steps[0][3]<0 and margin>0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(replay,[(12,25,0),(-12,-25,0),(24,45,12),(0,0,0),(0,0,-6),(0,0,6),(0,0,-12),(0,0,12)]))
 with (root/'02_网页与计算/R17/Simulation/CaptureSpace50-Dense.csv').open(encoding='utf-8-sig') as f:
     rows=list(csv.reader(f))[1:]
     assert len(rows)==12025

@@ -42,8 +42,11 @@ def check(path):
     print('CASE',path.name,flush=True)
     log=(path/'run.log').read_text()
     iswall=path.name.startswith('wall')
+    metadata=json.loads((path/'geometry.json').read_text())
+    world_offset=np.array(metadata['fc_from_com_m']) + rel
     data={'case':path.name,'complete':('result goal' if iswall else 'result hover') in log}
     v=json.loads((path/'verification.json').read_text())
+    data["hull_m"]=metadata["size_m"]
     data['no_gps']=(v['gps_max_fix']==0 and v['params'].get('GPS1_TYPE')==v['params'].get('GPS2_TYPE')==0
         and v['params'].get('SIM_GPS_DISABLE')==v['params'].get('SIM_GPS2_DISABLE')==1 and bool(v['external']))
     if (path/'metrics.json').is_file(): data.update(json.loads((path/'metrics.json').read_text()))
@@ -55,7 +58,7 @@ def check(path):
     rows=list(csv.DictReader((path/'truth.csv').open()))
     rows=[r for r in rows if r['phase'] in ('hover','track','land','climb')]
     if rows:
-        pos=np.array([[float(r[k]) for k in ('x','y','z')] for r in rows])-origin
+        pos=np.array([[float(r[k]) for k in ('x','y','z')] for r in rows])-world_offset
         quat=np.array([[float(r[k]) for k in ('qx','qy','qz','qw')] for r in rows])
         rot=Rotation.from_quat(quat)
         B=rot.as_matrix() if hasattr(rot,'as_matrix') else rot.as_dcm()
