@@ -1,220 +1,185 @@
-"""Causal point-to-plane odometry on sparse rectified range images.
+"""仅用于 V2 平地树林的右目深度与光流约束，不访问仿真场景或控制器。
 
-The only inputs are the current measured depth and interpolated odometry of
-the depth camera. This module has no access to the scene, goal, or simulator.
+位移预测来自 OpenVINS，姿态增量来自同步陀螺。深度图在右目光轴上
+以米表示，零为无效值。所有匹配只使用当前和之前已经送达的观测。
 """
-import numpy as np
+from typing import NamedTuple
+
 import cv2
-cv2.setNumThreads(1)
+import numpy as np
 from scipy.spatial.transform import Rotation
 
-def yaw_matrix(angle):
-    c,s = np.cos(angle),np.sin(angle)
-    return np.array([[c,-s,0.],[s,c,0.],[0.,0.,1.]])
+cv2.setNumThreads(1)
 
-def perturb(r):
-    a,b,c = r
-    k = np.array([[0.,-c,b],[c,0.,-a],[-b,a,0.]])
-    return np.eye(3)+k+.5*(k@k)
+
+def matrix(rotation):
+    # ROS Noetic 的 SciPy 1.3 使用 as_dcm。
+    return rotation.as_matrix() if hasattr(rotation, 'as_matrix') else rotation.as_dcm()
+
+
+class Keyframe(NamedTuple):
+    stamp: float
+    position: np.ndarray
+    axes: np.ndarray
+    height: float
+    image: np.ndarray
+    support: np.ndarray
+
 
 class Registration:
-    def __init__(self, intrinsics, step=8, interval=.2, strength=1., angular=1., iterations=3, planar=True, lock=True, heading=0.,hold=True,flow=1.):
-        self.fx,self.fy,self.cx,self.cy = intrinsics
+    """在第一帧建立局部坐标系，只更新后续观测的刚体变换。"""
+
+    def __init__(self, intrinsics, step=8):
+        fx, fy, cx, cy = intrinsics
         self.step = step
-        self.interval = interval
-        self.iterations = iterations
-        self.flow=flow
-        self.prev=None
-        self.K=np.array([[self.fx,0,self.cx],[0,self.fy,self.cy],[0.,0.,1.]])
-        self.Kinv=np.linalg.inv(self.K)
-        self.axis = self.height = self.floor = None
-        self.use_lines=heading
-        self.hold=hold
-        self.key = None
-        self.lock = lock
-        self.planar = planar
-        self.angle = 0.
+        self.K = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.]], float)
+        self.invK = np.linalg.inv(self.K)
+        self.rays = None
         self.R = np.eye(3)
         self.b = np.zeros(3)
-        self.last_time = -np.inf
+        self.axis = self.floor = self.key = None
+        self.last = -np.inf
         self.trace = []
-        # Relative odometry prediction, with stronger regularization for rotation.
-        self.reg = np.diag([.5*strength]*3+[25.,25.,100.*angular])
-        self.rays = None
+
+    def correct(self, position, axes):
+        return self.R @ position + self.b, self.R @ axes
 
     def cloud(self, depth):
-        h,w = depth.shape
-        if self.rays is None or self.rays.shape[:2] != (h,w):
-            v,u = np.mgrid[:h,:w]
-            self.rays = np.stack([(u*self.step-self.cx)/self.fx,(v*self.step-self.cy)/self.fy,np.ones_like(u)],axis=-1)
-        valid = np.isfinite(depth) & (depth>.12) & (depth<=8.)
-        z = np.where(valid,depth,0.)
-        points = self.rays * z[:,:,None]
-        dx = points[1:-1,2:]-points[1:-1,:-2]
-        dy = points[2:,1:-1]-points[:-2,1:-1]
-        norm = np.cross(dx,dy)
-        length = np.linalg.norm(norm,axis=2)
-        dz = .035+.05*z[1:-1,1:-1]
-        keep = (length>1e-7)&valid[1:-1,1:-1]
-        for other in [z[1:-1,2:],z[1:-1,:-2],z[2:,1:-1],z[:-2,1:-1]]:
-            keep &= (other>0)&(abs(other-z[1:-1,1:-1])<dz)
-        # On a single plane inverse depth is affine in the pixel coordinates.
-        if self.planar:
-            for a,b in [(z[1:-1,2:],z[1:-1,:-2]),(z[2:,1:-1],z[:-2,1:-1])]:
-                keep &= abs(2*a*b/np.maximum(.0001,a+b)-z[1:-1,1:-1])<.00105
+        # 同一平面上逆深度沿像素坐标仿射变化。排除空洞、深度边沿和跨面法线。
+        h, w = depth.shape
+        if self.rays is None or self.rays.shape[:2] != (h, w):
+            v, u = np.mgrid[:h, :w]
+            pix = np.stack((u*self.step, v*self.step, np.ones_like(u)), axis=-1)
+            self.rays = pix @ self.invK.T
+        z = np.where(np.isfinite(depth) & (depth > .12) & (depth <= 6.), depth, 0.)
+        points = self.rays * z[:, :, None]
+        dx = points[1:-1, 2:] - points[1:-1, :-2]
+        dy = points[2:, 1:-1] - points[:-2, 1:-1]
+        normal = np.cross(dx, dy)
+        length = np.linalg.norm(normal, axis=2)
+        center = z[1:-1, 1:-1]
+        keep = (length > 1.e-7) & (center > 0)
+        # 在深度单位为 1 mm 的虚拟相机上做邻域检验。
+        for a, b in ((z[1:-1, 2:], z[1:-1, :-2]), (z[2:, 1:-1], z[:-2, 1:-1])):
+            keep &= (a > 0) & (b > 0)
+            keep &= np.maximum(abs(a-center), abs(b-center)) < .035 + .05*center
+            keep &= abs(2*a*b/np.maximum(.0001, a+b) - center) < .00105
         normals = np.zeros_like(points)
-        normals[1:-1,1:-1] = np.where(keep[:,:,None],norm/np.maximum(length[:,:,None],1e-10),0.)
-        return points,normals,points[valid]
+        normals[1:-1, 1:-1] = np.where(
+            keep[:, :, None], normal/np.maximum(length[:, :, None], 1.e-10), 0.)
+        return points, normals
 
-    def stabilize(self,P,N,R):
-        # Fit the dominant near-horizontal plane in camera-centred coordinates.
-        z=N@R[2]
-        flat=P[np.abs(z)>.995]@R.T
-        self.height=None
-        tilt=np.eye(3)
-        if len(flat)>=60:
-            med=np.median(flat[:,2])
-            pts=flat[abs(flat[:,2]-med)<.05]
-            if len(pts)>=60:
-                x,y,v=pts.T
-                A=np.column_stack((x,y,np.ones(len(x))))
-                H=A.T@A
-                if np.linalg.cond(H)<2e5:
-                    a,b,d=np.linalg.solve(H,A.T@v)
-                    if np.hypot(a,b)<.024 and np.std(v-A@[a,b,d])<.002:
-                        tilt=Rotation.from_rotvec([-b,a,0.]).as_matrix()
-                        self.height=-d/np.sqrt(1.+a*a+b*b)
-        # Optional local orientation from a coherent family of vertical planes.
-        # Record the first reliable direction without fixing it to the global axes.
-        adj=0.
-        if self.use_lines:
-            wall=N[(np.abs(z)<.025)&(np.sum(N*N,axis=2)>.9)]@(tilt@R).T
-            if len(wall)>=30:
-                vals=(wall[:,0]+1j*wall[:,1])**4
-                center=vals.mean()
-                if abs(center)>.997:
-                    angle=np.angle(center)*.25
-                    if self.axis is None:
-                        self.axis=angle
-                    err=np.angle(np.exp(4j*(self.axis-angle)))*.25
-                    if abs(err)<.015:
-                        adj=np.clip(self.use_lines*err,-.001,.001)
-        return yaw_matrix(adj)@tilt,adj
+    @staticmethod
+    def level(points):
+        """拟合相机下方近似水平的主平面。缺少支撑时不提供高度或倾角。"""
+        if len(points) < 60:
+            return None
+        z0 = np.median(points[:, 2])
+        points = points[abs(points[:, 2]-z0) < .05]
+        if z0 >= 0 or len(points) < 60:
+            return None
+        x, y, z = points.T
+        M = np.column_stack((x, y, np.ones(len(x))))
+        H = M.T @ M
+        if np.linalg.cond(H) >= 2.e5:
+            return None
+        a, b, d = np.linalg.solve(H, M.T @ z)
+        if np.hypot(a, b) >= .024 or np.std(z - M @ [a, b, d]) >= .002:
+            return None
+        tilt = matrix(Rotation.from_rotvec([-b, a, 0.]))
+        height = -d / np.sqrt(1. + a*a + b*b)
+        return tilt, height
 
-    def track(self,prev,p,R,h,img):
-        # Align the current image to the last measured plane using the predicted pose.
-        # Subpixel flow in this view measures the remaining translation in metres.
-        x,A,h0,photo0,good=prev
-        if photo0 is None or img is None or h is None or h0 is None or min(h,h0)<.18:
-            return
-        v,u=np.nonzero(good)
-        if len(u)<35:
-            return
-        pixels=np.column_stack((u,v))*self.step
-        offset=x-p
-        offset[2]=h0-h
-        proj=self.K@R.T@(np.eye(3)-np.outer(offset,[0.,0.,1.])/h0)@A@self.Kinv
-        target=cv2.perspectiveTransform(np.float32(pixels[None]),proj)[0]
-        use=(target[:,0]>=15)&(target[:,0]<img.shape[1]-15)&(target[:,1]>=15)&(target[:,1]<img.shape[0]-15)
-        points=np.float32(pixels[use][::3])
-        if len(points)<18:
-            return
-        view=cv2.warpPerspective(img,proj,(photo0.shape[1],photo0.shape[0]),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP)
-        flow,found,err=cv2.calcOpticalFlowPyrLK(photo0,view,points,None,winSize=(17,17),maxLevel=1,
-                    criteria=(cv2.TERM_CRITERIA_EPS|cv2.TERM_CRITERIA_COUNT,15,.004))
+    def heading(self, walls):
+        # 方柱侧面可能相互垂直。四倍角消除正反和直角的歧义。
+        # 以首次可靠的观测为参考，不预设方向；无一致方向时沿用陀螺仪。
+        if len(walls) < 30:
+            return 0.
+        center = np.mean((walls[:, 0] + 1j*walls[:, 1])**4)
+        if abs(center) <= .997:
+            return 0.
+        yaw = np.angle(center) / 4.
+        if self.axis is None:
+            self.axis = yaw
+        err = np.angle(np.exp(4j*(self.axis-yaw))) / 4.
+        return .05*err if abs(err) < .015 else 0.
+
+    def residual(self, key, p, R, height, image):
+        # 用 OpenVINS 预测的相对位姿和深度拟合的平面做逆透视。
+        # 两张图处在同一视角后，光流残差反投影为水平位移修正。
+        x, A, h0 = key.position, key.axes, key.height
+        if min(height, h0) < .18 or image.shape != key.image.shape:
+            return None, 0
+        v, u = np.nonzero(key.support)
+        if len(u) < 35:
+            return None, 0
+        pixels = np.float32(np.column_stack((u, v)) * self.step)
+        offset = x-p
+        offset[2] = h0-height
+        H = self.K @ R.T @ (np.eye(3) - np.outer(offset, [0., 0., 1.])/h0) @ A @ self.invK
+        target = cv2.perspectiveTransform(pixels[None], H)[0]
+        col, row = target.T
+        use = (col >= 15) & (col < image.shape[1]-15) & (row >= 15) & (row < image.shape[0]-15)
+        points = pixels[use][::3].copy()
+        if len(points) < 18:
+            return None, 0
+        view = cv2.warpPerspective(image, H, image.shape[::-1],
+                                   flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+        flow, found, err = cv2.calcOpticalFlowPyrLK(
+            key.image, view, points, None, winSize=(17, 17), maxLevel=1,
+            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 15, .004))
         if flow is None:
-            return
-        valid=found.ravel().astype(bool)&(err.ravel()<12.)
-        def project(uv):
-            rays=np.column_stack((uv,np.ones(len(uv))))@(A@self.Kinv).T
-            return -h0*rays[:,:2]/np.minimum(-.02,rays[:,2:])
-        d=project(points[valid])-project(flow[valid])
-        d=d[np.linalg.norm(d,axis=1)<.055]
-        if len(d)<15:
-            return
-        d0=np.median(d,axis=0)
-        valid=np.linalg.norm(d-d0,axis=1)<.005
-        if np.sum(valid)<max(12,.45*len(d)):
-            return
-        return np.mean(d[valid],axis=0)
+            return None, 0
+        valid = found.ravel().astype(bool) & (err.ravel() < 12.)
 
-    def correct(self, pose, attitude):
-        return self.R@pose+self.b,self.R@attitude
+        def ground_xy(uv):
+            rays = np.column_stack((uv, np.ones(len(uv)))) @ (A @ self.invK).T
+            return -h0*rays[:, :2]/np.minimum(-.02, rays[:, 2:])
 
-    def add(self,t,position,orientation,depth,img=None):
-        if not np.isfinite(t) or t<=self.last_time:
+        d = ground_xy(points[valid]) - ground_xy(flow[valid])
+        d = d[np.linalg.norm(d, axis=1) < .055]
+        if len(d) < 15:
+            return None, len(d)
+        inliers = np.linalg.norm(d-np.median(d, axis=0), axis=1) < .005
+        count = int(inliers.sum())
+        if count < max(12, .45*len(d)):
+            return None, count
+        return np.mean(d[inliers], axis=0), count
+
+    def add(self, stamp, position, orientation, depth, image=None):
+        if not np.isfinite(stamp) or stamp <= self.last:
             return False
-        self.last_time = t
-        if self.key is not None and t-self.key[0] < self.interval-1e-6:
-            return False
-        pts,normals,src = self.cloud(depth)
-        if len(src)<100:
-            return False
-        p,R = self.correct(position,orientation)
-        D,adj=self.stabilize(pts,normals,R)
-        R=D@R
-        self.angle+=adj
-        self.R=D@self.R
-        delta = np.zeros(6)
-        count = 0
-        ok = False
-        if self.key is not None and t-self.key[0] <= max(.6,1.5*self.interval):
-            _,prev,axes,cloud,n = self.key
-            h,w = cloud.shape[:2]
-            for _ in range(self.iterations):
-                rays = src@(perturb(delta[3:])@R).T
-                projection = (rays+(p+delta[:3]-prev))@axes
-                z = projection[:,2]
-                scale = 1./(self.step*np.maximum(.05,z))
-                u = np.rint((self.fx*projection[:,0]+self.cx*z)*scale).astype(int)
-                v = np.rint((self.fy*projection[:,1]+self.cy*z)*scale).astype(int)
-                idx = np.flatnonzero((z>.1)&(u>0)&(u<w-1)&(v>0)&(v<h-1))
-                row,col = v[idx],u[idx]
-                normal = n[row,col]
-                diff = projection[idx] - cloud[row,col]
-                e = np.einsum('ij,ij->i',normal,diff)
-                usable = (abs(e)<.06)&(abs(diff[:,2])<.16)&(np.sum(normal*normal,axis=1)>.9)
-                count = int(usable.sum())
-                if count<60:
-                    break
-                N = normal[usable]@axes.T
-                J = np.column_stack((N,np.cross(rays[idx[usable]],N)))
-                residual = e[usable]
-                weights = 1./(1.+(residual/.006)**2)**2
-                WJ = J.T*weights
-                if self.lock:
-                    delta[:3] = np.linalg.solve(WJ[:3]@N+self.reg[:3,:3], WJ[:3]@(N@delta[:3]-residual))
-                else:
-                    delta = np.linalg.solve(WJ@J+self.reg, WJ@(J@delta-residual))
-            else:
-                ok = np.isfinite(delta).all() and np.linalg.norm(delta[:3])<=.08 and np.linalg.norm(delta[3:])<=.02
-        if self.flow and self.prev is not None and t-self.key[0] <= .5:
-            d=self.track(self.prev,p,R,self.height,img)
-            if d is not None:
-                if not ok:
-                    delta[:]=0.
-                if self.flow>1:
-                    # Treat image translation as an independent constraint along weak range axes.
-                    H=WJ[:2]@N[:,:2] if ok else np.zeros((2,2))
-                    delta[:2]=np.linalg.solve(H+np.eye(2)*self.flow,H@delta[:2]+self.flow*d)
-                else:
-                    delta[:2]+=self.flow*(d-delta[:2])
-                ok=True
-        if ok:
-            p+=delta[:3]
-        if self.hold and self.height is not None:
+        self.last = stamp
+        P, N = self.cloud(depth)
+        p, A = self.correct(position, orientation)
+        vertical = N @ A[2]
+        flat = abs(vertical) > .995
+        level = self.level(P[flat] @ A.T)
+        tilt, height = level if level is not None else (np.eye(3), None)
+        mask = (abs(vertical) < .025) & (np.sum(N*N, axis=2) > .9)
+        yaw = self.heading(N[mask] @ (tilt @ A).T)
+        update = matrix(Rotation.from_rotvec([0., 0., yaw])) @ tilt
+        A = update @ A
+        self.R = update @ self.R
+        pairs = 0
+        used = False
+        step = np.zeros(3)
+        if height is not None:
             if self.floor is None:
-                self.floor=p[2]-self.height
-            if abs(p[2]-self.height-self.floor)<.08:
-                p[2]=self.floor+self.height
-        self.b = p-self.R@position
-        x,A = self.correct(position,orientation)
-        good=abs(normals@A[2])>.995
-        good[:2,:]=False
-        good[-2:,:]=False
-        good[:,:2]=False
-        good[:,-2:]=False
-        self.prev=x,A,self.height,img,good
-        self.key = t,x,A,pts,normals
-        self.trace.append([t,count,int(ok),*delta,self.angle,*self.b])
-        return ok
+                self.floor = p[2]-height
+            if abs(p[2]-height-self.floor) < .08:
+                step[2] = self.floor + height - p[2]
+            if image is not None:
+                if self.key is not None and stamp-self.key.stamp <= .3:
+                    delta, pairs = self.residual(self.key, p, A, height, image)
+                    if delta is not None:
+                        step[:2] = delta
+                        used = True
+                support = abs(N @ A[2]) > .995
+                support[:2, :] = support[-2:, :] = False
+                support[:, :2] = support[:, -2:] = False
+                self.key = Keyframe(stamp, p+step, A, height, image, support)
+        # 每次绕相机中心更新，避免把姿态变化放大为绕世界原点的位置跳变。
+        self.b = p + step - self.R @ position
+        self.trace.append([stamp, pairs, int(used), *step, yaw, int(height is not None)])
+        return used

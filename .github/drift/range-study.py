@@ -71,7 +71,7 @@ def refine():
     rot=Slerp(t,Rotation.from_quat(f[:,8:12]))(tv).as_matrix()
     pos=np.column_stack([np.interp(tv,t,v) for v in f[:,1:4].T])
     effective=np.maximum(np.searchsorted(t,tv),np.searchsorted(avail,e[active,1]))
-    settings=[["photo",0.1,1,0.05,1,1],["tiltPhoto",0.1,1,0,1,1],["average",0.1,1,0.05,1,0.6],["hybrid",0.1,1,0.05,1,15],["hybrid2",0.2,1,0.05,1,15],["soft",0.1,1,0.05,1,4]]
+    settings=[["clean",0.1,1,0.05,1,1],["noAxis",0.1,1,0,1,1],["noPhoto",0.1,1,0.05,1,0],["missing",0.1,1,0.05,1,1],["gyro",0,0,0,0,0]]
     F = np.array([[0.,0.,-1.],[0.,-1.,0.],[-1.,0.,0.]])
     imu=data['imu']
     stamps=imu[:,0]
@@ -100,18 +100,21 @@ def refine():
         if interval==0:
             np.savez(name+'.npz',position=p0 if name=='gyro' else rotate(yaw_R),yaw=base_angle if name=='gyro' else delta_yaw,trace=[])
             continue
-        engine=Registration(intr,interval=interval,strength=wt,heading=heading,hold=hold,iterations=2,flow=flow)
+        engine=Registration(intr)
+        if not heading:
+            engine.heading=lambda walls: 0.
         traj=p0.copy()
         yaw=base_angle.copy()
         prev=0
         for k,(stamp,img,p,B,index) in enumerate(zip(tv,data['images'][active],pos,rot,effective)):
             if index>=len(f):break
             traj[prev:index]=p0[prev:index]@engine.R.T+engine.b
-            yaw[prev:index]+=engine.angle
-            engine.add(stamp,p+B@arm,B@C,img*.001,photos[k])
+            yaw[prev:index]+=np.arctan2(engine.R[1,0],engine.R[0,0])
+            if name!='missing' or k%10>0:
+                engine.add(stamp,p+B@arm,B@C,img*.001,photos[k] if flow else None)
             prev=index
         traj[prev:]=p0[prev:]@engine.R.T+engine.b
-        yaw[prev:]+=engine.angle
+        yaw[prev:]+=np.arctan2(engine.R[1,0],engine.R[0,0])
         np.savez(name+'.npz',position=traj,yaw=yaw,trace=engine.trace)
 def measure(p):
     reads=lambda name: np.loadtxt(p/(name+'.csv'),delimiter=',')
@@ -124,7 +127,7 @@ def measure(p):
     tr=np.genfromtxt(p/'truth.csv',names=True,encoding='utf8',dtype=None,delimiter=',')[-len(ref):]
     true_yaw=-np.unwrap(Rotation.from_quat(np.column_stack([tr[k] for k in ('qx','qy','qz','qw')])).as_euler('xyz')[:,2])
     base=np.unwrap(Rotation.from_quat(f[mask,8:12]).as_euler('xyz')[:,2])-np.interp(t,ref[:,0],true_yaw)
-    for name in ["original","photo","tiltPhoto","average","hybrid","hybrid2","soft"]:
+    for name in ["original","clean","noAxis","noPhoto","missing","gyro"]:
         angle=base.copy()
         estimated=f[mask,1:4]
         used=0
