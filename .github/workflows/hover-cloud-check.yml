@@ -329,3 +329,36 @@ jobs:
           python "$root/.github/drift/range-study.py" generate "${folder[0]}"
           python "$root/.github/drift/range-study.py" refine
           python "$root/.github/drift/range-study.py" measure "${folder[0]}"
+  registration-checks:
+    if: contains(github.event.head_commit.message, '[test-plane]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Check ROS Noetic numerical dependencies and unit tests in isolation
+        run: |
+          docker build -f .github/hover-check/Dockerfile -t hover-test .github/hover-check
+          docker run --rm --network none -v "$PWD/.github/drift/candidate:/code:ro" -w /code -e PYTHONDONTWRITEBYTECODE=1 hover-test bash -c 'set -e
+            source /opt/ros/noetic/setup.bash
+            bash -n run.sh
+            python3 -c "import observer, cv2, scipy, numpy; print(cv2.__version__,scipy.__version__,numpy.__version__)"
+            python3 -W error::RuntimeWarning -m unittest -v test_plane_flow'
+      - name: Cross-check newer SciPy and format the three new modules
+        if: always()
+        run: |
+          python3 -m venv "$RUNNER_TEMP/check"
+          source "$RUNNER_TEMP/check/bin/activate"
+          pip install --quiet ruff numpy scipy opencv-python-headless
+          cd .github/drift/candidate
+          ruff format --line-length 104 plane_flow.py observer.py test_plane_flow.py
+          python - <<'PY'
+          from pathlib import Path
+          import json
+          for file in ['plane_flow.py','observer.py','test_plane_flow.py']:
+              print('FORMAT '+json.dumps([file,Path(file).read_text()],ensure_ascii=False))
+          PY
+          ruff check plane_flow.py observer.py test_plane_flow.py
+          python -W error::RuntimeWarning -m unittest -v test_plane_flow
