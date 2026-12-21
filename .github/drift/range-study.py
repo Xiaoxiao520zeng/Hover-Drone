@@ -66,7 +66,7 @@ def refine():
     rot=Slerp(t,Rotation.from_quat(f[:,8:12]))(tv).as_matrix()
     pos=np.column_stack([np.interp(tv,t,v) for v in f[:,1:4].T])
     effective=np.maximum(np.searchsorted(t,tv),np.searchsorted(avail,e[active,1]))
-    settings=[["gyro",0,0,0],["yaw",0,0,0],["fused",0.2,1,1],["frq",0.1,1,1],["long",0.4,1,1],["relax",0.2,0.1,1],["guard",0.2,10,1],["gyroPlain",0.2,1,0]]
+    settings=[["tilt",0.1,1,0,1],["tilt2",0.2,1,0,1],["line",0.1,1,0.05,1],["line2",0.2,1,0.05,1],["line3",0.1,0.1,0.15,1],["nopin",0.1,1,0.05,0]]
     F = np.array([[0.,0.,-1.],[0.,-1.,0.],[-1.,0.,0.]])
     imu=data['imu']
     stamps=imu[:,0]
@@ -90,20 +90,23 @@ def refine():
     base_angle=imu_R.as_euler('xyz')[:,2]-raw_R.as_euler('xyz')[:,2]
     rot=Slerp(t,imu_R)(tv).as_matrix()
     pos=np.column_stack([np.interp(tv,t,v) for v in p0.T])
-    for name,interval,wt,planar in settings:
+    for name,interval,wt,heading,hold in settings:
         if interval==0:
             np.savez(name+'.npz',position=p0 if name=='gyro' else rotate(yaw_R),yaw=base_angle if name=='gyro' else delta_yaw,trace=[])
             continue
-        engine=Registration(intr,interval=interval,strength=wt,planar=planar,iterations=2)
+        engine=Registration(intr,interval=interval,strength=wt,heading=heading,hold=hold,iterations=2)
         traj=p0.copy()
+        yaw=base_angle.copy()
         prev=0
         for k,(stamp,img,p,B,index) in enumerate(zip(tv,data['images'][active],pos,rot,effective)):
             if index>=len(f):break
-            traj[prev:index]+=engine.b
+            traj[prev:index]=p0[prev:index]@engine.R.T+engine.b
+            yaw[prev:index]+=engine.angle
             engine.add(stamp,p+B@arm,B@C,img*.001)
             prev=index
-        traj[prev:]+=engine.b
-        np.savez(name+'.npz',position=traj,yaw=base_angle,trace=engine.trace)
+        traj[prev:]=p0[prev:]@engine.R.T+engine.b
+        yaw[prev:]+=engine.angle
+        np.savez(name+'.npz',position=traj,yaw=yaw,trace=engine.trace)
 def measure(p):
     reads=lambda name: np.loadtxt(p/(name+'.csv'),delimiter=',')
     ref,f=reads('reference'),reads('fc')
@@ -115,7 +118,7 @@ def measure(p):
     tr=np.genfromtxt(p/'truth.csv',names=True,encoding='utf8',dtype=None,delimiter=',')[-len(ref):]
     true_yaw=-np.unwrap(Rotation.from_quat(np.column_stack([tr[k] for k in ('qx','qy','qz','qw')])).as_euler('xyz')[:,2])
     base=np.unwrap(Rotation.from_quat(f[mask,8:12]).as_euler('xyz')[:,2])-np.interp(t,ref[:,0],true_yaw)
-    for name in ["original","gyro","yaw","fused","frq","long","relax","guard","gyroPlain"]:
+    for name in ["original","tilt","tilt2","line","line2","line3","nopin"]:
         angle=base.copy()
         estimated=f[mask,1:4]
         used=0

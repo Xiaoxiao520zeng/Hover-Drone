@@ -4,6 +4,7 @@ The only inputs are the current measured depth and interpolated odometry of
 the depth camera. This module has no access to the scene, goal, or simulator.
 """
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 def yaw_matrix(angle):
     c,s = np.cos(angle),np.sin(angle)
@@ -15,11 +16,14 @@ def perturb(r):
     return np.eye(3)+k+.5*(k@k)
 
 class Registration:
-    def __init__(self, intrinsics, step=8, interval=.2, strength=1., angular=1., iterations=3, planar=True, lock=True):
+    def __init__(self, intrinsics, step=8, interval=.2, strength=1., angular=1., iterations=3, planar=True, lock=True, heading=0.,hold=True):
         self.fx,self.fy,self.cx,self.cy = intrinsics
         self.step = step
         self.interval = interval
         self.iterations = iterations
+        self.axis = self.height = self.floor = None
+        self.use_lines=heading
+        self.hold=hold
         self.key = None
         self.lock = lock
         self.planar = planar
@@ -56,6 +60,41 @@ class Registration:
         normals[1:-1,1:-1] = np.where(keep[:,:,None],norm/np.maximum(length[:,:,None],1e-10),0.)
         return points,normals,points[valid]
 
+    def stabilize(self,P,N,R):
+        # Fit the dominant near-horizontal plane in camera-centred coordinates.
+        z=N@R[2]
+        flat=P[np.abs(z)>.995]@R.T
+        self.height=None
+        tilt=np.eye(3)
+        if len(flat)>=60:
+            med=np.median(flat[:,2])
+            pts=flat[abs(flat[:,2]-med)<.05]
+            if len(pts)>=60:
+                x,y,v=pts.T
+                A=np.column_stack((x,y,np.ones(len(x))))
+                H=A.T@A
+                if np.linalg.cond(H)<2e5:
+                    a,b,d=np.linalg.solve(H,A.T@v)
+                    if np.hypot(a,b)<.024 and np.std(v-A@[a,b,d])<.002:
+                        tilt=Rotation.from_rotvec([-b,a,0.]).as_matrix()
+                        self.height=-d/np.sqrt(1.+a*a+b*b)
+        # Optional local orientation from a coherent family of vertical planes.
+        # Record the first reliable direction without fixing it to the global axes.
+        adj=0.
+        if self.use_lines:
+            wall=N[(np.abs(z)<.025)&(np.sum(N*N,axis=2)>.9)]@(tilt@R).T
+            if len(wall)>=30:
+                vals=(wall[:,0]+1j*wall[:,1])**4
+                center=vals.mean()
+                if abs(center)>.997:
+                    angle=np.angle(center)*.25
+                    if self.axis is None:
+                        self.axis=angle
+                    err=np.angle(np.exp(4j*(self.axis-angle)))*.25
+                    if abs(err)<.015:
+                        adj=np.clip(self.use_lines*err,-.001,.001)
+        return yaw_matrix(adj)@tilt,adj
+
     def correct(self, pose, attitude):
         return self.R@pose+self.b,self.R@attitude
 
@@ -69,6 +108,10 @@ class Registration:
         if len(src)<100:
             return False
         p,R = self.correct(position,orientation)
+        D,adj=self.stabilize(pts,normals,R)
+        R=D@R
+        self.angle+=adj
+        self.R=D@self.R
         delta = np.zeros(6)
         count = 0
         ok = False
@@ -103,9 +146,13 @@ class Registration:
             else:
                 ok = np.isfinite(delta).all() and np.linalg.norm(delta[:3])<=.08 and np.linalg.norm(delta[3:])<=.02
         if ok:
-            self.angle += delta[5]
-            self.R = yaw_matrix(self.angle)
-            self.b = p+delta[:3]-self.R@position
+            p+=delta[:3]
+        if self.hold and self.height is not None:
+            if self.floor is None:
+                self.floor=p[2]-self.height
+            if abs(p[2]-self.height-self.floor)<.08:
+                p[2]=self.floor+self.height
+        self.b = p-self.R@position
         x,A = self.correct(position,orientation)
         self.key = t,x,A,pts,normals
         self.trace.append([t,count,int(ok),*delta,self.angle,*self.b])
