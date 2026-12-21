@@ -1,0 +1,77 @@
+diff --git a/drone/code/jetson-openvins-ego/open_vins/ov_init/src/init/InertialInitializerOptions.h b/drone/code/jetson-openvins-ego/open_vins/ov_init/src/init/InertialInitializerOptions.h
+--- a/drone/code/jetson-openvins-ego/open_vins/ov_init/src/init/InertialInitializerOptions.h
++++ b/drone/code/jetson-openvins-ego/open_vins/ov_init/src/init/InertialInitializerOptions.h
+@@ -61,7 +61,10 @@
+   // INITIALIZATION ============================
+ 
+   /// Amount of time we will initialize over (seconds)
+-  double init_window_time = 1.0;
++  double init_window_time = 1.0;
++
++  /// Optional residual bias sigma (rad/s) for a pre-calibrated gyro. Disabled by default.
++  double init_static_calibrated_gyro_std = 0.0;
+ 
+   /// Variance threshold on our acceleration to be classified as moving
+   double init_imu_thresh = 1.0;
+@@ -124,7 +127,8 @@
+   void print_and_load_initializer(const std::shared_ptr<ov_core::YamlParser> &parser = nullptr) {
+     PRINT_DEBUG("INITIALIZATION SETTINGS:\n");
+     if (parser != nullptr) {
+-      parser->parse_config("init_window_time", init_window_time);
++      parser->parse_config("init_window_time", init_window_time);
++      parser->parse_config("init_static_calibrated_gyro_std", init_static_calibrated_gyro_std, false);
+       parser->parse_config("init_imu_thresh", init_imu_thresh);
+       parser->parse_config("init_max_disparity", init_max_disparity);
+       parser->parse_config("init_max_features", init_max_features);
+@@ -147,7 +151,8 @@
+       init_dyn_bias_g << bias_g.at(0), bias_g.at(1), bias_g.at(2);
+       init_dyn_bias_a << bias_a.at(0), bias_a.at(1), bias_a.at(2);
+     }
+-    PRINT_DEBUG("  - init_window_time: %.2f\n", init_window_time);
++    PRINT_DEBUG("  - init_window_time: %.2f\n", init_window_time);
++    PRINT_DEBUG("  - init_static_calibrated_gyro_std: %.9g\n", init_static_calibrated_gyro_std);
+     PRINT_DEBUG("  - init_imu_thresh: %.2f\n", init_imu_thresh);
+     PRINT_DEBUG("  - init_max_disparity: %.2f\n", init_max_disparity);
+     PRINT_DEBUG("  - init_max_features: %.2f\n", init_max_features);
+diff --git a/drone/code/jetson-openvins-ego/open_vins/ov_init/src/static/StaticInitializer.cpp b/drone/code/jetson-openvins-ego/open_vins/ov_init/src/static/StaticInitializer.cpp
+--- a/drone/code/jetson-openvins-ego/open_vins/ov_init/src/static/StaticInitializer.cpp
++++ b/drone/code/jetson-openvins-ego/open_vins/ov_init/src/static/StaticInitializer.cpp
+@@ -127,7 +127,27 @@
+   // Set our biases equal to our noise (subtract our gravity from accelerometer bias)
+   Eigen::Vector3d gravity_inG;
+   gravity_inG << 0.0, 0.0, params.gravity_mag;
+-  Eigen::Vector3d bg = w_avg_2to1;
++  Eigen::Vector3d bg = w_avg_2to1;
++  // A calibrated residual bias has a zero-mean prior, independent of this static window.
++  // Combine the two variances and pass their posterior to the filter. Fall back to the
++  // stock initializer when the calibration is disabled or inconsistent with the window.
++  double bg_var = 0.02 * 0.02;
++  const double prior_std = params.init_static_calibrated_gyro_std;
++  if (prior_std > 0 && std::isfinite(prior_std) && params.sigma_w > 0 && window_2to1.size() >= 2) {
++    const double seconds = window_2to1.back().timestamp - window_2to1.front().timestamp;
++    if (seconds > 0) {
++      const double prior_var = prior_std * prior_std;
++      const double obs_var = params.sigma_w * params.sigma_w / seconds;
++      if (bg.cwiseAbs().maxCoeff() <= 5.0 * std::sqrt(prior_var + obs_var)) {
++        const double weight = prior_var / (prior_var + obs_var);
++        bg *= weight;
++        bg_var = obs_var * weight;
++        PRINT_INFO("[init-s]: calibrated gyro residual sigma %.9g rad/s, window weight %.7f\n", std::sqrt(bg_var), weight);
++      } else {
++        PRINT_WARNING("[init-s]: rejected inconsistent gyro prior, retaining static initializer\n");
++      }
++    }
++  }
+   Eigen::Vector3d ba = a_avg_2to1 - quat_2_Rot(q_GtoI) * gravity_inG;
+ 
+   // Set our state variables
+@@ -146,7 +166,8 @@
+   covariance = std::pow(0.02, 2) * Eigen::MatrixXd::Identity(t_imu->size(), t_imu->size());
+   covariance.block(0, 0, 3, 3) = std::pow(0.02, 2) * Eigen::Matrix3d::Identity(); // q
+   covariance.block(3, 3, 3, 3) = std::pow(0.05, 2) * Eigen::Matrix3d::Identity(); // p
+-  covariance.block(6, 6, 3, 3) = std::pow(0.01, 2) * Eigen::Matrix3d::Identity(); // v (static)
++  covariance.block(6, 6, 3, 3) = std::pow(0.01, 2) * Eigen::Matrix3d::Identity(); // v (static)
++  covariance.block(9, 9, 3, 3) = bg_var * Eigen::Matrix3d::Identity(); // gyro bias error state
+ 
+   // A VIO system has 4dof unobservable directions which can be arbitrarily picked.
+   // This means that on startup, we can fix the yaw and position to be 100 percent known.

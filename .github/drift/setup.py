@@ -78,3 +78,10 @@ if 'gyroSigma' in opts:
 if 'accel' in opts:
     param(imu,'accelerometer_noise_density','0.006')
     param(imu,'accelerometer_random_walk','0.0001')
+
+if "prior" in opts:
+    ros('init_static_calibrated_gyro_std',0.00001)
+if "prior3" in opts:
+    ros('init_static_calibrated_gyro_std',0.00003)
+if "prior5" in opts:
+    ros('init_static_calibrated_gyro_std',0.000005)

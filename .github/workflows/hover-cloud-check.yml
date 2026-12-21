@@ -56,6 +56,12 @@ jobs:
           mv drone "$RUNNER_TEMP/prior-drone"
           mv candidate/drone drone
           sha256sum drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
+      - name: Test the optional calibrated-gyro prior in OpenVINS
+        if: matrix.part == 'openvins' && contains(github.event.head_commit.message, '[prior]')
+        run: |
+          git apply --check .github/drift/static-prior.patch
+          git apply .github/drift/static-prior.patch
+          grep init_static_calibrated_gyro_std drone/code/jetson-openvins-ego/open_vins/ov_init/src/static/StaticInitializer.cpp
       - uses: actions/cache@v4
         id: saved
         with:
@@ -277,14 +283,14 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - {"variant":"dense","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"alias","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"imu-sync-dense","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"imu-sync-alias","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"imu-sync-dense-alias","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"imu-sync-dense-long","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"imu-sync-precise","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"imu-sync-photo","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-sync-prior","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"imu-sync-prior","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-sync-prior-accel","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-sync-prior3","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-sync-prior-dense","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-sync-prior-alias","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-sync-prior","mode":"replay","seed":71,"camera":"raw","profile":"batch2","rep":1,"prev":50705431096,"artifact":"forest-v2-raw-batch2-71"}
+          - {"variant":"gyro-sync-prior","mode":"replay","seed":71,"camera":"raw","profile":"ideal","rep":1,"prev":50705431096,"artifact":"forest-v2-raw-ideal-71"}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
