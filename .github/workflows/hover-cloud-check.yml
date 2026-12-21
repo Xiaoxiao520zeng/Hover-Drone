@@ -384,171 +384,21 @@ jobs:
           source "$RUNNER_TEMP/score/bin/activate"
           pip install -q numpy
           python .github/drift/independent-release.py 8
-  replay-images:
-    if: contains(github.event.head_commit.message, '[visualize-flight]')
+  verify-replay:
+    if: contains(github.event.head_commit.message, '[verify-replay]')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      actions: read
-    timeout-minutes: 22
-    env:
-      OPENBLAS_NUM_THREADS: "1"
-      OMP_NUM_THREADS: "1"
-      LIBGL_ALWAYS_SOFTWARE: "true"
-      EGL_PLATFORM: surfaceless
-      DISPLAY_LABEL: V2
-      PYTHONUNBUFFERED: "1"
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          sparse-checkout: .github
-      - uses: actions/checkout@v5
-        with:
-          ref: 2fddd0deec8c012df4d3ef2f6405633a596b5a8b
-          path: candidate
-          persist-credentials: false
-          sparse-checkout: |
-            drone/code/gazebo
-            drone/code/jetson-openvins-ego/sim/forest100
-            drone/code/jetson-openvins-ego/config
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 50713920418
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: flight-release-raw-batch2-23-r1
-          path: record
-      - name: Prepare offscreen software rendering
-        run: |
-          test "$(git -C candidate rev-parse HEAD)" = '2fddd0deec8c012df4d3ef2f6405633a596b5a8b'
-          python3 -m venv "$RUNNER_TEMP/render"
-          source "$RUNNER_TEMP/render/bin/activate"
-          echo "$RUNNER_TEMP/render/bin" >> "$GITHUB_PATH"
-          pip install --quiet numpy scipy pyyaml opencv-python-headless pillow moderngl glcontext imageio-ffmpeg
-          if ! test -s /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc; then
-            if ! apt-cache show fonts-noto-cjk >/dev/null 2>&1; then sudo apt-get -qq update; fi
-            sudo apt-get install --no-install-recommends -y -qq fonts-noto-cjk libegl1 libgl1-mesa-dri || { sudo apt-get -qq update && sudo apt-get install --no-install-recommends -y -qq fonts-noto-cjk libegl1 libgl1-mesa-dri; }
-          fi
-          mkdir -p out
-          (cd candidate/drone/code/jetson-openvins-ego && python "$GITHUB_WORKSPACE/.github/hover-check/rig.py")
-      - name: Reconstruct only the recorded mission
-        run: |
-          python .github/drift/replay/assemble.py
-          pip install --quiet playwright
-          python .github/drift/replay/check_viewer.py
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: V2-forest-visualization
-          path: out
-          if-no-files-found: warn
-          retention-days: 30
-  replay-movie:
-    if: contains(github.event.head_commit.message, '[package-replay]')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
           sparse-checkout: .github/drift/replay
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 50739716789
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: V2-forest-visualization
-          path: model
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 50739249445
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: V2-forest-visualization
-          path: movie
-      - name: Validate the glTF 2.0 file
+      - name: Verify stored media and offline viewer
         run: |
-          npm install --no-audit --no-fund --ignore-scripts --no-save gltf-validator
-          node <<'JS'
-          const b=require('fs').readFileSync('model/Hover-Drone.glb')
-          require('gltf-validator').validateBytes(new Uint8Array(b)).then(({issues,info})=>{
-            console.log('CHECK glTF',issues.numErrors,issues.numWarnings,info.totalTriangleCount)
-            if(issues.numErrors||info.totalTriangleCount!==181745){
-              console.log(issues.messages.slice(0,3))
-              process.exitCode=1
-            }
-          }).catch(e=>{console.error(e);process.exitCode=1})
-          JS
-      - name: Check, decode and prepare the full movie and a web copy
-        run: |
-          python3 -m venv "$RUNNER_TEMP/pack"
-          source "$RUNNER_TEMP/pack/bin/activate"
-          pip install -q imageio-ffmpeg
-          python .github/drift/replay/package.py movie
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Hover-Drone-V2
-          path: bundle
-          if-no-files-found: error
-          retention-days: 80
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Hover-Drone-720p
-          path: flight.mp4
-          if-no-files-found: error
-          retention-days: 30
-  replay-model:
-    if: contains(github.event.head_commit.message, '[package-replay]')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/drift/replay
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 50739716789
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: V2-forest-visualization
-          path: model
-      - name: Verify the offline viewer for publication on this branch
-        run: python3 .github/drift/replay/package.py model
-  replay-stream:
-    if: contains(github.event.head_commit.message, '[stream-copy]')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      matrix:
-        half: [0, 1]
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 50740441752
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: Hover-Drone-720p
-          path: copy
-      - name: Check the common digest and export a bounded part
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib,base64
-          b=Path('copy/flight.mp4').read_bytes()
-          assert b[4:8]==b'ftyp' and b.index(b'moov')<b.index(b'mdat')
-          print('CHECK digest',len(b),hashlib.sha256(b).hexdigest(),hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest())
-          mid=3*(len(b)//6)
-          part=${{ matrix.half }}
-          tag='half'+str(part)
-          s=base64.b64encode(b[mid:] if part else b[:mid]).decode()
-          print('SIZE',tag,len(s))
-          for i in range(0,len(s),12000):
-              print('B64',tag,i,s[i:i+12000])
-          PY
+          python3 -m venv "$RUNNER_TEMP/verify"
+          source "$RUNNER_TEMP/verify/bin/activate"
+          pip install -q numpy opencv-python-headless pillow playwright
+          cd .github/drift/replay
+          python check_publication.py
