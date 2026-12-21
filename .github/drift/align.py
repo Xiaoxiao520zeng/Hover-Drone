@@ -4,6 +4,8 @@ The only inputs are the current measured depth and interpolated odometry of
 the depth camera. This module has no access to the scene, goal, or simulator.
 """
 import numpy as np
+import cv2
+cv2.setNumThreads(1)
 from scipy.spatial.transform import Rotation
 
 def yaw_matrix(angle):
@@ -16,11 +18,15 @@ def perturb(r):
     return np.eye(3)+k+.5*(k@k)
 
 class Registration:
-    def __init__(self, intrinsics, step=8, interval=.2, strength=1., angular=1., iterations=3, planar=True, lock=True, heading=0.,hold=True):
+    def __init__(self, intrinsics, step=8, interval=.2, strength=1., angular=1., iterations=3, planar=True, lock=True, heading=0.,hold=True,flow=1.):
         self.fx,self.fy,self.cx,self.cy = intrinsics
         self.step = step
         self.interval = interval
         self.iterations = iterations
+        self.flow=flow
+        self.prev=None
+        self.K=np.array([[self.fx,0,self.cx],[0,self.fy,self.cy],[0.,0.,1.]])
+        self.Kinv=np.linalg.inv(self.K)
         self.axis = self.height = self.floor = None
         self.use_lines=heading
         self.hold=hold
@@ -95,10 +101,47 @@ class Registration:
                         adj=np.clip(self.use_lines*err,-.001,.001)
         return yaw_matrix(adj)@tilt,adj
 
+    def track(self,prev,p,R,h,img):
+        # Align the current image to the last measured plane using the predicted pose.
+        # Subpixel flow in this view measures the remaining translation in metres.
+        x,A,h0,photo0,good=prev
+        if photo0 is None or img is None or h is None or h0 is None or min(h,h0)<.18:
+            return
+        v,u=np.nonzero(good)
+        if len(u)<35:
+            return
+        pixels=np.column_stack((u,v))*self.step
+        offset=x-p
+        offset[2]=h0-h
+        proj=self.K@R.T@(np.eye(3)-np.outer(offset,[0.,0.,1.])/h0)@A@self.Kinv
+        target=cv2.perspectiveTransform(np.float32(pixels[None]),proj)[0]
+        use=(target[:,0]>=15)&(target[:,0]<img.shape[1]-15)&(target[:,1]>=15)&(target[:,1]<img.shape[0]-15)
+        points=np.float32(pixels[use][::3])
+        if len(points)<18:
+            return
+        view=cv2.warpPerspective(img,proj,(photo0.shape[1],photo0.shape[0]),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP)
+        flow,found,err=cv2.calcOpticalFlowPyrLK(photo0,view,points,None,winSize=(17,17),maxLevel=1,
+                    criteria=(cv2.TERM_CRITERIA_EPS|cv2.TERM_CRITERIA_COUNT,15,.004))
+        if flow is None:
+            return
+        valid=found.ravel().astype(bool)&(err.ravel()<12.)
+        def project(uv):
+            rays=np.column_stack((uv,np.ones(len(uv))))@(A@self.Kinv).T
+            return -h0*rays[:,:2]/np.minimum(-.02,rays[:,2:])
+        d=project(points[valid])-project(flow[valid])
+        d=d[np.linalg.norm(d,axis=1)<.055]
+        if len(d)<15:
+            return
+        d0=np.median(d,axis=0)
+        valid=np.linalg.norm(d-d0,axis=1)<.005
+        if np.sum(valid)<max(12,.45*len(d)):
+            return
+        return np.mean(d[valid],axis=0)
+
     def correct(self, pose, attitude):
         return self.R@pose+self.b,self.R@attitude
 
-    def add(self,t,position,orientation,depth):
+    def add(self,t,position,orientation,depth,img=None):
         if not np.isfinite(t) or t<=self.last_time:
             return False
         self.last_time = t
@@ -145,6 +188,18 @@ class Registration:
                     delta = np.linalg.solve(WJ@J+self.reg, WJ@(J@delta-residual))
             else:
                 ok = np.isfinite(delta).all() and np.linalg.norm(delta[:3])<=.08 and np.linalg.norm(delta[3:])<=.02
+        if self.flow and self.prev is not None and t-self.key[0] <= .5:
+            d=self.track(self.prev,p,R,self.height,img)
+            if d is not None:
+                if not ok:
+                    delta[:]=0.
+                if self.flow>1:
+                    # Treat image translation as an independent constraint along weak range axes.
+                    H=WJ[:2]@N[:,:2] if ok else np.zeros((2,2))
+                    delta[:2]=np.linalg.solve(H+np.eye(2)*self.flow,H@delta[:2]+self.flow*d)
+                else:
+                    delta[:2]+=self.flow*(d-delta[:2])
+                ok=True
         if ok:
             p+=delta[:3]
         if self.hold and self.height is not None:
@@ -154,6 +209,12 @@ class Registration:
                 p[2]=self.floor+self.height
         self.b = p-self.R@position
         x,A = self.correct(position,orientation)
+        good=abs(normals@A[2])>.995
+        good[:2,:]=False
+        good[-2:,:]=False
+        good[:,:2]=False
+        good[:,-2:]=False
+        self.prev=x,A,self.height,img,good
         self.key = t,x,A,pts,normals
         self.trace.append([t,count,int(ok),*delta,self.angle,*self.b])
         return ok

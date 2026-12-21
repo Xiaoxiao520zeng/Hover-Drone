@@ -3,6 +3,8 @@ from pathlib import Path
 import sys,hashlib,json,ast
 import numpy as np
 import yaml
+import cv2
+cv2.setNumThreads(1)
 from scipy.spatial.transform import Rotation,Slerp
 from align import Registration
 folder = Path('sim/forest100')
@@ -21,10 +23,10 @@ def generate(p):
     assert np.allclose(F@cams[1][:3,3]+offset,arm) and np.allclose(F@cams[1][:3,:3],C)
     K=np.array([[fx,0,cx],[0,fy,cy],[0,0,1.]])
     ys,xs=np.mgrid[0:400:8,0:640:8]
-    env=dict(ys=ys,xs=xs,cams=cams,np=np)
+    env=dict(cv2=cv2,K=K,ys=ys,xs=xs,cams=cams,np=np)
     code=ast.parse((folder/'nav.py').read_text())
-    code.body=[node for node in code.body if (isinstance(node,ast.FunctionDef) and node.name in ['depth','forest_layout']) or
-               (isinstance(node,ast.Assign) and isinstance(node.targets[0],ast.Name) and node.targets[0].id in ('ground','trees'))]
+    code.body=[node for node in code.body if (isinstance(node,ast.FunctionDef) and node.name in ['depth','forest_layout','texture','warp','render']) or
+               (isinstance(node,ast.Assign) and isinstance(node.targets[0],ast.Name) and node.targets[0].id in ('ground','trees','tex'))]
     exec(compile(code,'V2 depth','exec'),env)
     assert np.array_equal(env['trees'],np.loadtxt(p/'trees.csv',delimiter=','))
     g=json.loads((p/'geometry.json').read_text())
@@ -35,13 +37,16 @@ def generate(p):
     assert np.allclose(tr['t']-float((p/'time_origin.txt').read_text()),ref[:,0])
     delivery=np.loadtxt(p/'delivery.csv',delimiter=',')
     exposure=delivery[(delivery[:,0]==1)&(delivery[:,1]%2==0),2:]
-    images=[]
+    images=[];photos=[]
     for ts,_ in exposure:
         k=round(100*ts)
         assert abs(ref[k,0]-ts)<1.e-6
         B=Rotation.from_quat(q[k]).as_matrix()
         env['WF']=B@F
         env['dr']=env['WF']@cams[0][:3,:3]@np.linalg.inv(K)@np.array([xs.ravel(),ys.ravel(),np.ones(xs.size)])
+        env['R']=env['WF']@cams[0][:3,:3]
+        env['rays']=env['R']@np.linalg.inv(K)
+        photos.append(env['render'](ref[k,1:4]+B@offset,1))
         images.append(env['depth'](ref[k,1:4]+B@offset)[::8,::8].copy())
     # Synthesize the delivered OAK gyro using the same interpolation and random stream.
     ts=delivery[delivery[:,0]==0,2]
@@ -51,7 +56,7 @@ def generate(p):
     if profile['noise']:
         omega+=eps[:,3:]
     print('LEVEL',Rotation.from_quat(q[0]).as_euler('xyz',degrees=True).tolist())
-    np.savez('input.npz',images=images,imu=np.c_[ts,omega],exposure=exposure,fc=np.loadtxt(p/'fc.csv',delimiter=','))
+    np.savez('input.npz',images=images,photos=photos,imu=np.c_[ts,omega],exposure=exposure,fc=np.loadtxt(p/'fc.csv',delimiter=','))
     print('DEPTH',len(images),hashlib.sha256(np.asarray(images).tobytes()).hexdigest())
 
 def refine():
@@ -66,7 +71,7 @@ def refine():
     rot=Slerp(t,Rotation.from_quat(f[:,8:12]))(tv).as_matrix()
     pos=np.column_stack([np.interp(tv,t,v) for v in f[:,1:4].T])
     effective=np.maximum(np.searchsorted(t,tv),np.searchsorted(avail,e[active,1]))
-    settings=[["tilt",0.1,1,0,1],["tilt2",0.2,1,0,1],["line",0.1,1,0.05,1],["line2",0.2,1,0.05,1],["line3",0.1,0.1,0.15,1],["nopin",0.1,1,0.05,0]]
+    settings=[["photo",0.1,1,0.05,1,1],["tiltPhoto",0.1,1,0,1,1],["average",0.1,1,0.05,1,0.6],["hybrid",0.1,1,0.05,1,15],["hybrid2",0.2,1,0.05,1,15],["soft",0.1,1,0.05,1,4]]
     F = np.array([[0.,0.,-1.],[0.,-1.,0.],[-1.,0.,0.]])
     imu=data['imu']
     stamps=imu[:,0]
@@ -77,7 +82,7 @@ def refine():
         x,y,z,w0=path[-1]
         path.append([w0*l+x*s0+y*n-z*m,w0*m-x*n+y*s0+z*l,
                      w0*n+x*m-y*l+z*s0,w0*s0-x*l-y*m-z*n])
-    imu_R=Slerp(stamps,Rotation.from_quat(path))(np.clip(t+0.005,stamps[0],stamps[-1]))
+    imu_R=Slerp(stamps,Rotation.from_quat(path)*Rotation.from_rotvec(.005*w))(np.clip(t,stamps[0],stamps[-1]))
     raw_R=Rotation.from_quat(f[:,8:12])
     diff=imu_R*raw_R.inv()
     delta_yaw=diff.as_euler('xyz')[:,2]
@@ -90,11 +95,12 @@ def refine():
     base_angle=imu_R.as_euler('xyz')[:,2]-raw_R.as_euler('xyz')[:,2]
     rot=Slerp(t,imu_R)(tv).as_matrix()
     pos=np.column_stack([np.interp(tv,t,v) for v in p0.T])
-    for name,interval,wt,heading,hold in settings:
+    photos=data['photos'][active]
+    for name,interval,wt,heading,hold,flow in settings:
         if interval==0:
             np.savez(name+'.npz',position=p0 if name=='gyro' else rotate(yaw_R),yaw=base_angle if name=='gyro' else delta_yaw,trace=[])
             continue
-        engine=Registration(intr,interval=interval,strength=wt,heading=heading,hold=hold,iterations=2)
+        engine=Registration(intr,interval=interval,strength=wt,heading=heading,hold=hold,iterations=2,flow=flow)
         traj=p0.copy()
         yaw=base_angle.copy()
         prev=0
@@ -102,7 +108,7 @@ def refine():
             if index>=len(f):break
             traj[prev:index]=p0[prev:index]@engine.R.T+engine.b
             yaw[prev:index]+=engine.angle
-            engine.add(stamp,p+B@arm,B@C,img*.001)
+            engine.add(stamp,p+B@arm,B@C,img*.001,photos[k])
             prev=index
         traj[prev:]=p0[prev:]@engine.R.T+engine.b
         yaw[prev:]+=engine.angle
@@ -118,7 +124,7 @@ def measure(p):
     tr=np.genfromtxt(p/'truth.csv',names=True,encoding='utf8',dtype=None,delimiter=',')[-len(ref):]
     true_yaw=-np.unwrap(Rotation.from_quat(np.column_stack([tr[k] for k in ('qx','qy','qz','qw')])).as_euler('xyz')[:,2])
     base=np.unwrap(Rotation.from_quat(f[mask,8:12]).as_euler('xyz')[:,2])-np.interp(t,ref[:,0],true_yaw)
-    for name in ["original","tilt","tilt2","line","line2","line3","nopin"]:
+    for name in ["original","photo","tiltPhoto","average","hybrid","hybrid2","soft"]:
         angle=base.copy()
         estimated=f[mask,1:4]
         used=0
