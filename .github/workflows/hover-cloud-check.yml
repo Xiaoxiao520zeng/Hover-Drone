@@ -277,14 +277,14 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - {"variant":"base","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"sync","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-sync","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"imu","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"imu-sync","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"walk","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"white","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"dense","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"alias","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"imu-sync-dense","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"imu-sync-alias","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"imu-sync-dense-alias","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"imu-sync-dense-long","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"imu-sync-precise","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"imu-sync-photo","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
     runs-on: ubuntu-24.04
     permissions:
       actions: read

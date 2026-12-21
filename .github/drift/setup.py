@@ -40,3 +40,41 @@ if 'white' in opts:
 if 'alias' in opts:
     replace(folder/'nav.py','    return a\ndef depth','    return cv2.GaussianBlur(a,(5,5),1.)\ndef depth')
 print('APPLIED',name)
+
+if 'gravity' in opts:
+    param(cfg,'gravity_mag',9.80665)
+if 'dense' in opts:
+    param(cfg,'num_pts',300)
+    param(cfg,'min_px_dist',8)
+    param(cfg,'max_msckf_in_update',70)
+if 'long' in opts:
+    param(cfg,'max_slam',25)
+    param(cfg,'max_clones',15)
+if 'photo' in opts:
+    param(cfg,'histogram_method','NONE')
+if 'precise' in opts:
+    param(cfg,'up_msckf_sigma_px',0.5)
+    param(cfg,'up_slam_sigma_px',0.5)
+if 'conservative' in opts:
+    param(cfg,'up_msckf_sigma_px',1.5)
+    param(cfg,'up_slam_sigma_px',1.5)
+if 'pixel' in opts:
+    param(cfg,'up_msckf_sigma_px',0.7)
+    param(cfg,'up_slam_sigma_px',0.7)
+if 'slow' in opts:
+    replace(folder/'fly.py',"'--speedup','5'", "'--speedup','1'")
+if 'quiet' in opts:
+    param(imu,'gyroscope_noise_density','0.0001')
+    param(imu,'gyroscope_random_walk','0.0000001')
+if 'fixed' in opts:
+    param(imu,'accelerometer_noise_density','0.003')
+    param(imu,'accelerometer_random_walk','0.000003')
+if 'strict' in opts:
+    param(cfg,'fi_max_baseline',40.0)
+    param(cfg,'fi_max_cond_number',10000.0)
+if 'gyroSigma' in opts:
+    param(imu,'gyroscope_noise_density','0.0003')
+    param(imu,'gyroscope_random_walk','0.000003')
+if 'accel' in opts:
+    param(imu,'accelerometer_noise_density','0.006')
+    param(imu,'accelerometer_random_walk','0.0001')
