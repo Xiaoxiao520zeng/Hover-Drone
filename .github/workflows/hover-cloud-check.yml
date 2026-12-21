@@ -280,75 +280,36 @@ jobs:
           source "$RUNNER_TEMP/venv/bin/activate"
           pip install -q numpy scipy
           python .github/drift/inertial.py records/*/*/forest-*
-  drift:
-    if: contains(github.event.head_commit.message, '[drift]') && contains(github.event.head_commit.message, '[check-v2]')
-    needs: build
-    strategy:
-      fail-fast: false
-      max-parallel: 8
-      matrix:
-        include:
-          - {"variant":"clean","mode":"flight","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"clean","mode":"flight","seed":71,"camera":"raw","profile":"batch2","rep":1,"prev":50705431096,"artifact":"forest-v2-raw-batch2-71"}
-          - {"variant":"clean","mode":"flight","seed":23,"camera":"matched","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-matched"}
-          - {"variant":"clean","mode":"flight","seed":71,"camera":"matched","profile":"batch2","rep":1,"prev":50705431096,"artifact":"forest-v2-matched-batch2-71"}
-          - {"variant":"clean","mode":"flight","seed":71,"camera":"raw","profile":"ideal","rep":1,"prev":50705431096,"artifact":"forest-v2-raw-ideal-71"}
-          - {"variant":"baro","mode":"flight","seed":71,"camera":"matched","profile":"batch2","rep":1,"prev":50705431096,"artifact":"forest-v2-matched-batch2-71"}
-          - {"variant":"openvins","mode":"flight","seed":71,"camera":"matched","profile":"batch2","rep":1,"prev":50705431096,"artifact":"forest-v2-matched-batch2-71"}
+  registration-checks:
+    if: contains(github.event.head_commit.message, '[test-plane]')
     runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-    timeout-minutes: 24
-    name: ${{ matrix.mode }} ${{ matrix.variant }} ${{ matrix.camera }} ${{ matrix.profile }} ${{ matrix.seed }} r${{ matrix.rep }}
-    env:
-      CASE: ${{ matrix.variant }}
-      MODE: ${{ matrix.mode }}
-      SEED: ${{ matrix.seed }}
-      CAMERA_PATH: ${{ matrix.camera }}
-      PROFILE: ${{ matrix.profile }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Check out the reviewed simulation at its immutable commit
-        if: contains(github.event.head_commit.message, '[check-v2]')
-        uses: actions/checkout@v5
-        with:
-          ref: 2ef194be4abbd3633c31d713aeb38301a7ad3b73
-          persist-credentials: false
-          path: candidate
-          sparse-checkout: drone
-      - name: Stage the reviewed drone tree and verify its patch
-        if: contains(github.event.head_commit.message, '[check-v2]')
-        run: |
-          test "$(git -C candidate rev-parse HEAD)" = '2ef194be4abbd3633c31d713aeb38301a7ad3b73'
-          test "$(git hash-object candidate/drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch)" = '03ab447dc8d81db8894af9ed58a564588b177205'
-          mv drone "$RUNNER_TEMP/prior-drone"
-          mv candidate/drone drone
-          sha256sum drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: linux-*
-          merge-multiple: true
-          path: .built
-      - name: Load the immutable motion for paired replay
-        if: matrix.mode == 'replay'
-        uses: actions/download-artifact@v4
-        with:
-          run-id: ${{ matrix.prev }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: ${{ matrix.artifact }}
-          path: record
-      - name: Run isolated V2 experiment without a network
+          sparse-checkout: .github
+      - name: Check ROS Noetic numerical dependencies and unit tests in isolation
         run: |
           docker build -f .github/hover-check/Dockerfile -t hover-test .github/hover-check
-          docker run --rm --network none -e CASE -e MODE -e CAMERA_PATH -e SEED -e PROFILE --shm-size=1g -v "$PWD:/ws" -w /ws hover-test bash .github/drift/run.sh
-      - name: Save diagnostic records
+          docker run --rm --network none -v "$PWD/.github/drift/candidate:/code:ro" -w /code -e PYTHONDONTWRITEBYTECODE=1 hover-test bash -c 'set -e
+            source /opt/ros/noetic/setup.bash
+            bash -n run.sh
+            python3 -c "import observer, cv2, scipy, numpy; print(cv2.__version__,scipy.__version__,numpy.__version__)"
+            python3 -m unittest -v test_plane_flow'
+      - name: Cross-check newer SciPy and format the three new modules
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.mode }}-${{ matrix.variant }}-${{ matrix.camera }}-${{ matrix.profile }}-${{ matrix.seed }}-r${{ matrix.rep }}
-          path: drone/code/jetson-openvins-ego/output/forest100/
-          retention-days: 7
-          if-no-files-found: warn
+        run: |
+          python3 -m venv "$RUNNER_TEMP/check"
+          source "$RUNNER_TEMP/check/bin/activate"
+          pip install --quiet ruff numpy scipy opencv-python-headless
+          cd .github/drift/candidate
+          ruff format --line-length 104 plane_flow.py observer.py test_plane_flow.py
+          python - <<'PY'
+          from pathlib import Path
+          import json
+          for file in ['plane_flow.py','observer.py','test_plane_flow.py']:
+              print('FORMAT '+json.dumps([file,Path(file).read_text()],ensure_ascii=False))
+          PY
+          ruff check plane_flow.py observer.py test_plane_flow.py
+          python -m unittest -v test_plane_flow
