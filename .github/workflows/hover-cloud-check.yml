@@ -519,3 +519,36 @@ jobs:
           path: model
       - name: Verify the offline viewer for publication on this branch
         run: python3 .github/drift/replay/package.py model
+  replay-stream:
+    if: contains(github.event.head_commit.message, '[stream-copy]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      matrix:
+        half: [0, 1]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50740441752
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: Hover-Drone-720p
+          path: copy
+      - name: Check the common digest and export a bounded part
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,base64
+          b=Path('copy/flight.mp4').read_bytes()
+          assert b[4:8]==b'ftyp' and b.index(b'moov')<b.index(b'mdat')
+          print('CHECK digest',len(b),hashlib.sha256(b).hexdigest(),hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest())
+          mid=3*(len(b)//6)
+          part=${{ matrix.half }}
+          tag='half'+str(part)
+          s=base64.b64encode(b[mid:] if part else b[:mid]).decode()
+          print('SIZE',tag,len(s))
+          for i in range(0,len(s),12000):
+              print('B64',tag,i,s[i:i+12000])
+          PY
