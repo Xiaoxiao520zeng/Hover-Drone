@@ -444,3 +444,78 @@ jobs:
           path: out
           if-no-files-found: warn
           retention-days: 30
+  replay-movie:
+    if: contains(github.event.head_commit.message, '[package-replay]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/drift/replay
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50739716789
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: V2-forest-visualization
+          path: model
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50739249445
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: V2-forest-visualization
+          path: movie
+      - name: Validate the glTF 2.0 file
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts --no-save gltf-validator
+          node <<'JS'
+          const b=require('fs').readFileSync('model/Hover-Drone.glb')
+          require('gltf-validator').validateBytes(new Uint8Array(b)).then(({issues,info})=>{
+            console.log('CHECK glTF',issues.numErrors,issues.numWarnings,info.totalTriangleCount)
+            if(issues.numErrors||info.totalTriangleCount!==181745){
+              console.log(issues.messages.slice(0,3))
+              process.exitCode=1
+            }
+          }).catch(e=>{console.error(e);process.exitCode=1})
+          JS
+      - name: Check, decode and prepare the full movie and a web copy
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pack"
+          source "$RUNNER_TEMP/pack/bin/activate"
+          pip install -q imageio-ffmpeg
+          python .github/drift/replay/package.py movie
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hover-Drone-V2
+          path: bundle
+          if-no-files-found: error
+          retention-days: 80
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hover-Drone-720p
+          path: flight.mp4
+          if-no-files-found: error
+          retention-days: 30
+  replay-model:
+    if: contains(github.event.head_commit.message, '[package-replay]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/drift/replay
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50739716789
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: V2-forest-visualization
+          path: model
+      - name: Verify the offline viewer for publication on this branch
+        run: python3 .github/drift/replay/package.py model
