@@ -22,14 +22,17 @@ def check(p):
     def cols(names):
         return np.column_stack([f[k] for k in names.split()])
     fc, feed, ref, sens = map(table, ['fc','delivery','reference','sensor'])
-    t = f['t']-float((p/'time_origin.txt').read_text())
+    epoch = float((p/'time_origin.txt').read_text())
+    # Ignore simulator startup, before the first sensor frame and navigation epoch.
+    f = f[f['t'] >= epoch - 1e-6]
+    t = f['t']-epoch
     imu = feed[feed[:,0]==0][:,2]
     a = cols('ax ay az')
     w = cols('wx wy wz')
     q = cols('qx qy qz qw') * [1,-1,-1,1]
     rot = Rotation.from_quat(q)
     dt = np.diff(t)
-    assert np.max(abs(dt-.01)) < 1e-6
+    assert np.max(abs(dt-.01)) < 1e-6, (dt.min(),dt.max())
     mask = f['phase']=='track'
     assert mask.any()
     on = mask[1:] & mask[:-1]
