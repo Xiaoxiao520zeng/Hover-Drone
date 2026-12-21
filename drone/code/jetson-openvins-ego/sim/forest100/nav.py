@@ -13,6 +13,7 @@ import numpy as np
 cv2.setNumThreads(1)
 work=Path(os.environ['SIMDIR'])
 closed=True
+assisted=os.environ.get('FOREST_ODOM','openvins')=='assisted'
 control=os.environ.get('CONTROL_MODE','legacy')
 if control not in ('legacy','heading','altitude','both'):
     raise ValueError('CONTROL_MODE 仅支持 legacy / heading / altitude / both')
@@ -165,6 +166,8 @@ def stereo(j,t,p):
         cp.publish(info);dp.publish(z)
 def ready():
     needed=[ip,*eyes,*subs[:2]]+([dp,cp,gp] if closed else [])
+    if assisted and min(ip.get_num_connections(),dp.get_num_connections(),eyes[1].get_num_connections())<2:
+        return False
     return all(x.get_num_connections()>0 for x in needed)
 for i in range(180):
     clock.publish(Clock(stamp(0)))
@@ -188,6 +191,9 @@ cmd=[]
 controls=[]
 target=np.array([100.,0.,1.])
 mission_xy=None
+altitude_origin=None
+altitude_bias=0.
+height_history=[]
 assert float(rospy.get_param('/candidate_ego/grid_map/map_size_x'))==224.
 print('forest trees',len(trees),'grid 224 x 24 x 6')
 # 仅在这个独立的仿真中使用，读取已启动的 EGO 上限，避免两端重复设置不同速度。
@@ -241,11 +247,12 @@ def sense(t,body,B,a,w,lever,sensor):
         print('ros',round(t,3),'truth',truth.round(3),'vio',np.round(fc[-1][:4],3) if fc else None,'cloud',clouds[-1:] ,'plans',len(tracks))
     frame+=1
 def begin(t):
-    global sent,mission_xy
+    global sent,mission_xy,altitude_origin
     if not fc or not clouds or not clouds[-1][1] or t-fc[-1][0]>.15 or t-clouds[-1][0]>.35:return False
     if mission_xy is None:
         # 起飞前的估计飞控中心作为起点，世界 +X 已按初始机头设置。
         mission_xy=np.mean(np.asarray(fc[:50])[:,1:3],axis=0)
+        altitude_origin=float(np.mean(np.asarray(fc[:50])[:,3]))
         target[:2]=mission_xy+[100.,0.]
         np.savetxt(work/'mission.txt',np.r_[t,mission_xy,target])
         print('mission',t,mission_xy,'target',target)
@@ -258,6 +265,21 @@ def fresh_altitude(link,boot):
     # 高度流请求 5 Hz。控制端不沿用心跳的 3 秒超时。
     return (link.altitude is not None and np.isfinite(link.altitude)
             and 0 <= boot-link.samples.get('GLOBAL_POSITION_INT',-np.inf) <= .6)
+
+def height_feedback(t,baro):
+    # 只在 V2 林地仿真中，用起飞前归零的辅助定位 z 跟踪气压相对高度的慢偏差。
+    # 飞控高度超时保护仍然有效，异常差值不更新。独立保存飞控原读数和控制量。
+    global altitude_bias
+    if not assisted or not alt_hold:
+        return baro
+    measured=fc[-1][3]-altitude_origin
+    dt=min(.1,t-height_history[-1][0]) if height_history else .05
+    error=measured-baro-altitude_bias
+    if np.isfinite(error) and abs(error)<.25 and dt>0.:
+        altitude_bias-=np.expm1(-dt/1.5)*error
+    height=baro+altitude_bias
+    height_history.append([t,baro,measured,height])
+    return height
 
 def yaw_command(t,error,omega_z):
     # 仅补偿近几帧已发出而机头尚未转完的角度，避免把同一误差重复加到指令。
@@ -310,6 +332,7 @@ def track(t,link,boot,alt0):
     st,b,bv,_,duration,received=tracks[-1]
     # 本场景只验证 1 m 定高绕墙，三维越障仍用原控制模式。
     height=link.altitude-alt0 if fresh_altitude(link,boot) and alt0 is not None else np.nan
+    height=height_feedback(t,height)
     distance=p-target
     if alt_hold:distance[2]=height-target[2]
     heading=Rotation.from_quat(hist[-1][8:12]).as_euler('xyz')[2]
@@ -331,7 +354,7 @@ def track(t,link,boot,alt0):
         ref_v[:2]=bv(min(u+lead,duration))[:2]
     speed=ref_v+1.1*(desired-p)
     if alt_hold:
-        # 先算独立高度指令，再给水平速度分配余量，VIO 的 z 不参与限速。
+        # 先算高度指令，再给水平速度分配余量。
         speed[2]=np.clip(1.1*(target[2]-height),-.30,.30)
         xy_max=np.sqrt(max(0.,max_speed**2-speed[2]**2))
         speed[:2]*=min(1.,xy_max/max(1.e-9,np.linalg.norm(speed[:2])))
@@ -369,6 +392,8 @@ def track(t,link,boot,alt0):
     else:arrived=None
 def save():
     feed.save()
+    if height_history:
+        np.savetxt(work/'height_feedback.csv',height_history,delimiter=',',header='t,fc_altitude,odometry_altitude,control_altitude')
     if heading_follow:
         (work/'steering.txt').write_text(f'{YAW_GAIN} {YAW_LIMIT} {TURN_STOP_DEG}\n')
         (work/'yaw_damping.txt').write_text(str(YAW_DAMP))
@@ -376,7 +401,7 @@ def save():
         (work/'yaw_preview_s.txt').write_text(str(YAW_PREVIEW_S))
     for name,data,label in [('sensor',sensor_path,'t,x,y,z'),('fc',fc,'t,x,y,z,vx,vy,vz,arrive,qx,qy,qz,qw,wx,wy,wz'),('reference',est,'t,x,y,z'),
             ('commands',cmd,'t,plans,tx,ty,tz,x,y,z,forward,right,down,odom_age,cloud_age'),
-            ('controls',controls,'t,fc_relative_altitude,alt_age,yaw_rate,turn_or_wait'),
+            ('controls',controls,'t,feedback_altitude,alt_age,yaw_rate,turn_or_wait'),
             ('visual',poses,'t,variance_x,variance_y,variance_z,variance_yaw'),
             ('msckf',features,'publish_t,retained_points'),
             ('routes',[[v[0],v[4],v[5]] for v in tracks],'t,duration,arrival')]:

@@ -30,7 +30,7 @@ def stop(name,proc):
         except sp.TimeoutExpired:pass
     log('exit',name=name,status=proc.poll())
 def main():
-    master=ros=flight=None
+    master=ros=flight=observer=None
     code=0
     deadline=None
     try:
@@ -40,6 +40,8 @@ def main():
             if sp.run(['rosparam','set','/use_sim_time','true'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=6).returncode==0:break
             time.sleep(.15)
         else:raise RuntimeError('roscore not ready')
+        if os.environ.get('FOREST_ODOM')=='assisted':
+            observer=launch('observer',[sys.executable,'-B','-u',str(base/'observer.py')])
         ros=launch('launch',['roslaunch',str(out/'sim.launch'),'planning:=true','rviz:=false',
                             'use_fc_center:=true','use_live_params:=true'])
         flight=launch('flight',[sys.executable,'-B','-u',str(base/'fly.py'),sys.argv[2]])
@@ -48,8 +50,10 @@ def main():
             if info:
                 log('signal',signal=info.si_signo,sender_pid=info.si_pid,sender_uid=info.si_uid)
                 if not code:code=128+info.si_signo
-            if not code and (master.poll() is not None or ros.poll() is not None):
-                log('unexpected_ros_exit',master=master.poll(),launch=ros.poll())
+            if not code and (master.poll() is not None or ros.poll() is not None
+                             or (observer is not None and observer.poll() is not None)):
+                log('unexpected_ros_exit',master=master.poll(),launch=ros.poll(),
+                    observer=observer.poll() if observer else None)
                 code=1
             if code and not deadline:
                 cancel.touch()
@@ -61,6 +65,7 @@ def main():
         return code or flight.returncode
     finally:
         stop('flight',flight)
+        stop('observer',observer)
         stop('launch',ros)
         stop('master',master)
         log('closed')

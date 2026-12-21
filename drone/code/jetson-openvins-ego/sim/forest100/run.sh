@@ -5,6 +5,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/../.."
 case "${1:-}" in forest) ;; *) echo '使用 bash run.sh forest'; exit 2;; esac
 export CONTROL_MODE=both
+export FOREST_ODOM="${FOREST_ODOM:-assisted}"
+case "$FOREST_ODOM" in assisted|openvins) ;; *) echo 'FOREST_ODOM 仅支持 assisted / openvins'; exit 2;; esac
 export PROFILE="${PROFILE:-batch2}" SEED="${SEED:-23}"
 case "$PROFILE" in ideal|batch2|batch5|noise|batch2_nobias|rate79|noise79) ;; *) exit 2;; esac
 [[ "$SEED" =~ ^[0-9]+$ ]] || exit 2
@@ -39,5 +41,13 @@ sed -e 's|$(dirname)|'"$PWD"'/launch|g' -e '/<param name="config_path"/a\    <pa
 sed -e 's|$(dirname)/openvins_oak.launch|'"$SIMDIR"'/vio.launch|g' -e 's|$(dirname)|'"$PWD"'/launch|g' launch/sim_candidate.launch > "$SIMDIR/sim.launch"
 # 只在隔离的 ROS master 覆盖固定网格尺寸，保留分辨率和膨胀。
 sed -i '/^<\/launch>/i\  <param name="/candidate_ego/grid_map/map_size_x" value="224.0" type="double"/>\n  <param name="/candidate_ego/grid_map/map_size_y" value="24.0" type="double"/>' "$SIMDIR/sim.launch"
+# 在独立仿真的临时启动文件中切换里程计。点云 TF 和规划必须使用同一坐标系。
+if [[ "$FOREST_ODOM" == assisted ]]; then
+  sed -i '/name="publish_global_to_imu_tf"/s/value="true"/value="false"/' "$SIMDIR/vio.launch"
+  sed -i '/<include file=".*\/ego_global_cloud.launch">/a\      <arg name="odom_topic" value="/forest/odomimu"/>' "$SIMDIR/sim.launch"
+  grep -q 'name="publish_global_to_imu_tf" value="false"' "$SIMDIR/vio.launch"
+  grep -q 'name="odom_topic" value="/forest/odomimu"' "$SIMDIR/sim.launch"
+fi
+echo "FOREST_ODOM=$FOREST_ODOM"
 # exec 保留入口 PID，信号由同一进程记录并协调退出。
 exec python3 -B -u "$here/supervise.py" "$port" "$1"

@@ -84,10 +84,18 @@ def evaluate(p):
             writer.writerow([x,y,round(2*r,3),round(actual[k[0],1],4),round(gap[j],4),truth['part'][phase][j]])
     results.update(blockers=len(blockers),passed=passed)
     ctr=load('controls')
+    readback=ctr[:,1] if ctr.size else None
+    if ctr.size and (p/'height_feedback.csv').is_file():
+        altitude=load('height_feedback')
+        # 中止时，最后一次估计可能没有发出控制指令。
+        altitude=altitude[np.searchsorted(altitude[:,0],ctr[:,0])]
+        assert np.allclose(altitude[:,0],ctr[:,0]) and np.allclose(altitude[:,3],ctr[:,1])
+        readback=altitude[:,1]
+        results.update(control_height_rmse_m=rms(ctr[:,1]-(pos(ctr[:,0])[:,2]-ref[0,3])))
     if ctr.size:
         assert np.allclose(c[:,0],ctr[:,0]) and np.all(ctr[:,2]<=.60001)
-        results.update(altitude_readback_m=[ctr[:,1].min(),ctr[:,1].max()],
-             height_feedback_rmse_m=rms(ctr[:,1]-(pos(ctr[:,0])[:,2]-ref[0,3])))
+        results.update(altitude_readback_m=[readback.min(),readback.max()],
+             height_feedback_rmse_m=rms(readback-(pos(ctr[:,0])[:,2]-ref[0,3])))
     delivery=load('delivery')
     imu=delivery[delivery[:,0]==0]
     cam=delivery[delivery[:,0]==1]
@@ -98,7 +106,7 @@ def evaluate(p):
         # 高度统一相对于起飞前的本传感器参考点。以实际收到的飞控回报作保持，不外推。
         z0_est=f[:50,3].mean()
         ids=np.searchsorted(ctr[:,0],ts,side='right')-1
-        alts=np.where(ids<0,np.nan,ctr[ids,1])
+        alts=np.where(ids<0,np.nan,readback[ids])
         data=np.column_stack((ts-start,measured[:,0],g[:,2]-ref[0,3],alts,active[:,3]-z0_est,d[:,:2],err,wrap(a)))
         writer.writerows(np.round(data,6).tolist())
     # 离线归因对照：仅给真值每一步附加同刻的航向误差，原始轨迹和控制均不修正。
@@ -107,10 +115,35 @@ def evaluate(p):
     yy=np.cumsum(dx*np.sin(mid)+dy*(np.cos(mid)-1))
     results.update(yaw_only_end_y_m=float(yy[-1]),actual_relative_y_error_m=float(d[-1,1]-d[0,1]),
                    yaw_only_y_residual_rmse_m=rms(yy-(d[1:,1]-d[0,1])),yaw_end_deg=float(wrap(a[-1])))
-    results.update(visual_height_end_m=active[-1,3]-z0_est,fc_height_end_m=ctr[-1,1])
+    results.update(visual_height_end_m=active[-1,3]-z0_est,fc_height_end_m=readback[-1],control_height_end_m=ctr[-1,1])
     sensor=load('sensor')
     rr=(ref[:,0]>=start)&(ref[:,0]<=end)
-    results['image_vs_truth_max_m']=np.linalg.norm(sensor[rr,1:4]-ref[rr,1:4],axis=1).max()
+    camera=json.loads((p/'geometry.json').read_text())['camera']
+    results['camera']=camera
+    results['sensor_vs_truth_max_m']=np.linalg.norm(sensor[rr,1:4]-ref[rr,1:4],axis=1).max()
+    results['image_vs_truth_max_m']=results['sensor_vs_truth_max_m'] if camera=='matched' else 0.
+    # 对照同架次的上游 OpenVINS 原始输出，使用相同飞控中心、相同采集时刻。
+    # 原始估计没有闭环控制本次任务，所以这里只比较定位，不推测其实际落点。
+    results['odometry']='openvins'
+    if (p/'openvins_fc.csv').is_file():
+        before=load('openvins_fc')
+        before[:,0]-=800.  # 与 nav.sec 的仿真时钟原点相同
+        k=np.searchsorted(before[:,0],ts-1.e-6)
+        if np.any(k>=len(before)) or np.max(abs(before[k,0]-ts))>1.e-6:
+            raise ValueError('原始和辅助里程计时刻不一致')
+        upstream=before[k]
+        e=upstream[:,1:4]-g
+        x,y,z,w=upstream[:,4:8].T
+        u=np.arctan2(2*(w*z+x*y),1-2*(y*y+z*z))-np.interp(ts,t,yaw)
+        traces=load('registration')
+        when=traces[:,0]-800.
+        live=traces[(when>=start)&(when<=end)]
+        results.update(odometry='assisted',openvins_xy_rmse_m=rms(np.linalg.norm(e[:,:2],axis=1)),
+            openvins_z_rmse_m=rms(e[:,2]),openvins_yaw_rmse_deg=rms(wrap(u)),
+            openvins_end_xy_error_m=float(np.linalg.norm(e[-1,:2])),
+            range_frames=len(live),flow_updates=int(live[:,2].sum()))
+    results.update(end_xy_error_m=float(err[-1]),position_rmse_m=rms(np.linalg.norm(d,axis=1)),
+            true_goal_3d_error_m=float(np.linalg.norm(actual[-1]-[100.,0.,tz])))
     results.update(imu_hz=1/np.diff(imu[:,2]).mean(),cam_hz=1/np.diff(cam[:,2]).mean(),
             imu_median_delay_ms=np.median(imu[:,3]-imu[:,2])*1000)
     (p/'metrics.json').write_text(json.dumps(results,indent=2,ensure_ascii=False))
