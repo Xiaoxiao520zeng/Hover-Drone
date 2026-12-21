@@ -44,6 +44,25 @@ rule=dict(reached=bool(m['reason']=='goal'), clear=bool(details['clearance_m']>=
           disarmed=bool(m['disarmed']),timestamps=bool(odom<=.16+1e-8 and cloud<=.35+1.e-8),
           takeoff=bool(separation<.005),horizontal=bool(xy<=.18),distance3d=bool(xyz<=.18),
           rms3d=bool(rms3<=.10),height=bool(details['height_hold_rmse_m']<=.10))
+if '--strict' in sys.argv:
+    # Recompute the upstream/downstream comparison at common timestamps.
+    before=table('openvins_fc')
+    idx=np.searchsorted(before[:,0]-800,u[:,0]-1.e-6)
+    assert max(abs(before[idx,0]-800-u[:,0])) < 1.e-6
+    actual=np.column_stack([np.interp(u[:,0],t,truth[name]) for name in ('x','y','z')])
+    actual+=ref[0,1:4]-np.array([truth[name][ix] for name in ('x','y','z')])
+    err0=np.linalg.norm(before[idx,1:3]-actual[:,:2],axis=1)
+    err1=np.linalg.norm(u[:,1:3]-actual[:,:2],axis=1)
+    assert np.max(abs(h-err1)) < 1.e-5
+    assert abs(np.sqrt(np.mean(err0**2))-m['openvins_xy_rmse_m'])<.001
+    assert abs(m['true_goal_3d_error_m']-xyz)<.002
+    details.update(raw_xy_rmse_m=float(np.sqrt(np.mean(err0**2))),
+                   end_raw_xy_m=float(err0[-1]),end_corrected_xy_m=float(err1[-1]),
+                   depth_count=m['range_frames'],photo_count=m['flow_updates'])
+    rule['assistance']=bool(m['odometry']=='assisted' and m['range_frames']>0 and m['flow_updates']>0)
+    rule['arrival']=bool(np.linalg.norm(np.r_[c[-1,5:7]-np.loadtxt(p/'mission.txt')[3:5],
+                            table('controls')[-1,1]-z])<.18)
+    rule['body']=bool(np.isfinite(before).all() and np.isfinite(u).all())
 details['exceeded']=[name for name,result in rule.items() if not result]
 print('MEASUREMENT '+json.dumps(details,allow_nan=False))
 (p/'measurement.json').write_text(json.dumps(details,indent=2,allow_nan=False))
