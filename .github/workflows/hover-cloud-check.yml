@@ -433,7 +433,7 @@ jobs:
           (cd candidate/drone/code/jetson-openvins-ego && python "$GITHUB_WORKSPACE/.github/hover-check/rig.py")
       - name: Reconstruct only the recorded mission
         run: |
-          python .github/drift/replay/recorded.py
+          python .github/drift/replay/studio.py
 
       - uses: actions/upload-artifact@v4
         if: always()
