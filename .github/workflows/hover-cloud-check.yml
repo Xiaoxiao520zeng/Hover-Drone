@@ -9,6 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   geometry:
+    if: ${{ !contains(github.event.head_commit.message, '[forest-repeat]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -74,6 +75,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   flight:
+    if: ${{ !contains(github.event.head_commit.message, '[forest-repeat]') }}
     runs-on: ubuntu-24.04
     needs: build
     strategy:
@@ -122,7 +124,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   ground-guards:
-    if: contains(github.event.head_commit.message, '[check-v2]')
+    if: contains(github.event.head_commit.message, '[check-v2]') && !contains(github.event.head_commit.message, '[forest-repeat]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -161,6 +163,12 @@ jobs:
       fail-fast: false
       matrix:
         camera: [raw, matched]
+        profile: [batch2]
+        include:
+          - camera: raw
+            profile: ideal
+    env:
+      SEED: ${{ contains(github.event.head_commit.message, '[forest-repeat]') && '71' || '23' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -190,12 +198,44 @@ jobs:
       - name: Fly the candidate 100 m forest without GPS and report physical errors
         run: |
           docker build -f .github/hover-check/Dockerfile -t hover-test .github/hover-check
-          docker run --rm --network none -e CAMERA_PATH=${{ matrix.camera }} --shm-size=1g -v "$PWD:/ws" -w /ws hover-test bash .github/hover-check/forest-v2.sh
+          docker run --rm --network none -e SEED -e PROFILE=${{ matrix.profile }} -e CAMERA_PATH=${{ matrix.camera }} --shm-size=1g -v "$PWD:/ws" -w /ws hover-test bash .github/hover-check/forest-v2.sh
+      - name: Compare the last control decision to the physical FC position at exactly that time
+        run: |
+          python3 -m venv "$RUNNER_TEMP/audit"
+          source "$RUNNER_TEMP/audit/bin/activate"
+          pip install --quiet numpy
+          python .github/hover-check/audit-forest.py drone/code/jetson-openvins-ego/output/forest100/forest-*
       - name: Retain forest observations
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: forest-v2-${{ matrix.camera }}
+          name: forest-v2-${{ matrix.camera }}-${{ matrix.profile }}-${{ env.SEED }}
           path: drone/code/jetson-openvins-ego/output/forest100/
           retention-days: 7
           if-no-files-found: warn
+  audit-previous-forest:
+    if: contains(github.event.head_commit.message, '[audit-50703995805]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/hover-check
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: forest-v2-*
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50703995805
+          path: prior
+      - name: Independently check both original seed 23 logs at the last control command
+        run: |
+          python3 -m venv "$RUNNER_TEMP/audit"
+          source "$RUNNER_TEMP/audit/bin/activate"
+          pip install --quiet numpy
+          trials=(prior/forest-v2-*/forest-*)
+          test "${#trials[@]}" = "2"
+          python .github/hover-check/audit-forest.py "${trials[@]}"

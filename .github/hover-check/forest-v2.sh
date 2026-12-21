@@ -10,7 +10,7 @@ source /opt/ros/noetic/setup.bash
 source openvins_ws/devel_opencv42/setup.bash --extend
 source ego_ws/devel_opencv42/setup.bash --extend
 for p in ov_msckf ego_planner waypoint_generator; do rospack find "$p"; done
-export SITL_DIR="$PWD/dependencies/arducopter-sitl" PROFILE=batch2 SEED=23
+export SITL_DIR="$PWD/dependencies/arducopter-sitl" PROFILE="${PROFILE:-batch2}" SEED="${SEED:-23}"
 sha256sum --check "$SITL_DIR/liftoff-patch.sha256"
 status=0
 timeout -k 70s 900s bash sim/forest100/run.sh forest || status=$?
