@@ -69,7 +69,7 @@ class Board:
         for x in self.m.blocks[:,0]:
             x=round(28+(x-self.m.p[0,0])*15.44)
             d.polygon([(x,837),(x-5,829),(x+5,829)],fill=ORANGE)
-        write(d,(28,869),'外部视图按飞行记录渲染    ·    橙色标出挡路树干    ·    青线为实际轨迹',18,MUTED)
+        write(d,(28,869),'外部视图按记录渲染    ·    青线为实际轨迹    ·    桨叶转速仅作示意',18,MUTED)
         write(d,(1572,869),'ArduCopter SITL    /    OpenVINS    /    EGO',18,MUTED,False,'rm')
     def local(self,im,p,B,step):
         b=Image.new('RGB',(360,166),'#0d202b')
@@ -134,7 +134,7 @@ class Board:
         return im
     def hero(self,angle=-34,elev=21):
         im=self.tint.copy()
-        main=self.r.orbit(angle,elev,.735,29)
+        main=self.r.orbit(angle,elev,.785,29)
         im.paste(main,(26,88))
         d=ImageDraw.Draw(im)
         d.rounded_rectangle((1178,88,1577,794),15,fill=PANEL)
@@ -149,7 +149,7 @@ class Board:
         write(d,(1204,710),'X25 EVO   ·   OAK-D Pro',21,TEAL,True)
         write(d,(1204,751),'Jetson Orin NX',21,TEAL,True)
         d.rectangle((0,802,W,H),fill=NAVY)
-        write(d,(28,850),'01     /     机身三维展示',25,WHITE,True)
+        write(d,(28,850),'仓库机身    /    三维展示',25,WHITE,True)
         write(d,(1572,851),'原始 SDF 装配    ·    5 个网格    ·    30 个碰撞体',22,MUTED,False,'rm')
         return im
 
