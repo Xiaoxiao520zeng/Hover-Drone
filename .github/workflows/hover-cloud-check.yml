@@ -354,3 +354,33 @@ jobs:
           path: drone/code/jetson-openvins-ego/output/forest100/
           retention-days: 7
           if-no-files-found: warn
+  verify-release:
+    if: contains(github.event.head_commit.message, '[verify-release]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: actions/checkout@v5
+        with:
+          ref: 2fddd0deec8c012df4d3ef2f6405633a596b5a8b
+          path: candidate
+          sparse-checkout: drone/code/jetson-openvins-ego/sim/forest100
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50713920418
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: flight-release-*
+          path: records
+      - name: Compare the records with the pinned code and independent physical reference
+        run: |
+          python3 -m venv "$RUNNER_TEMP/score"
+          source "$RUNNER_TEMP/score/bin/activate"
+          pip install -q numpy
+          python .github/drift/independent-release.py 8
