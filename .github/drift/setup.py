@@ -109,3 +109,12 @@ if 'light' in opts:
     param(cfg,'max_slam',0)
 if 'none' in opts:
     param(cfg,'use_fej','false')
+
+if "fb" in opts:
+    ros("klt_fb_px",0.5)
+if "epi" in opts:
+    ros("klt_rectified_dy",0.6)
+if "small" in opts:
+    ros("klt_window",9,"int")
+if "medium" in opts:
+    ros("klt_window",11,"int")

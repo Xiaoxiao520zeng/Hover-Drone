@@ -62,6 +62,11 @@ jobs:
           git apply --check .github/drift/static-prior.patch
           git apply .github/drift/static-prior.patch
           grep init_static_calibrated_gyro_std drone/code/jetson-openvins-ego/open_vins/ov_init/src/static/StaticInitializer.cpp
+      - name: Exercise opt-in stereo and temporal validation in the same V2 replay
+        if: matrix.part == 'openvins' && contains(github.event.head_commit.message, '[klt]')
+        run: |
+          git apply --check .github/drift/klt.patch
+          git apply .github/drift/klt.patch
       - uses: actions/cache@v4
         id: saved
         with:
@@ -283,14 +288,12 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - {"variant":"gyro-static-sync","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync6","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-dense","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-wide","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-conservative","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-pixel","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync","mode":"flight","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync","mode":"flight","seed":71,"camera":"raw","profile":"batch2","rep":1,"prev":50705431096,"artifact":"forest-v2-raw-batch2-71"}
+          - {"variant":"gyro-static-sync-fb","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-static-sync-epi","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-static-sync-small","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-static-sync-fb-epi","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-static-sync-fb-epi-dense","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
+          - {"variant":"gyro-static-sync-fb-epi-dense-medium","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
     runs-on: ubuntu-24.04
     permissions:
       actions: read

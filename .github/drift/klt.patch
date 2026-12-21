@@ -1,0 +1,141 @@
+diff --git a/drone/code/jetson-openvins-ego/open_vins/ov_core/src/track/TrackKLT.h b/drone/code/jetson-openvins-ego/open_vins/ov_core/src/track/TrackKLT.h
+--- a/drone/code/jetson-openvins-ego/open_vins/ov_core/src/track/TrackKLT.h
++++ b/drone/code/jetson-openvins-ego/open_vins/ov_core/src/track/TrackKLT.h
+@@ -49,12 +49,19 @@
+    * @param fast_threshold FAST detection threshold
+    * @param gridx size of grid in the x-direction / u-direction
+    * @param gridy size of grid in the y-direction / v-direction
+-   * @param minpxdist features need to be at least this number pixels away from each other
+-   */
+-  explicit TrackKLT(std::unordered_map<size_t, std::shared_ptr<CamBase>> cameras, int numfeats, int numaruco, bool stereo,
+-                    HistogramMethod histmethod, int fast_threshold, int gridx, int gridy, int minpxdist)
+-      : TrackBase(cameras, numfeats, numaruco, stereo, histmethod), threshold(fast_threshold), grid_x(gridx), grid_y(gridy),
+-        min_px_dist(minpxdist) {}
++   * @param minpxdist features need to be at least this number pixels away from each other
++   * @param fb Maximum forward-backward residual in pixels. Nonpositive disables this check.
++   * @param epi Maximum vertical disparity for rectified stereo. Nonpositive disables this check.
++   * @param window Odd KLT window diameter (pixels)
++   */
++  explicit TrackKLT(std::unordered_map<size_t, std::shared_ptr<CamBase>> cameras, int numfeats, int numaruco, bool stereo,
++                    HistogramMethod histmethod, int fast_threshold, int gridx, int gridy, int minpxdist, double fb = 0,
++                    double epi = 0, int window = 15)
++      : TrackBase(cameras, numfeats, numaruco, stereo, histmethod), threshold(fast_threshold), grid_x(gridx), grid_y(gridy),
++        min_px_dist(minpxdist), fb_px(fb), rectified_dy(epi) {
++    if (window >= 7 && window <= 31 && window % 2 == 1)
++      win_size = cv::Size(window, window);
++  }
+ 
+   /**
+    * @brief Process a new image
+@@ -137,7 +144,13 @@
+   int grid_y;
+ 
+   // Minimum pixel distance to be "far away enough" to be a different extracted feature
+-  int min_px_dist;
++  int min_px_dist;
++  double fb_px;
++  double rectified_dy;
++
++  bool stereo_ok(const cv::Point2f &left, const cv::Point2f &right) const {
++    return rectified_dy <= 0 || (left.x > right.x && std::abs(left.y - right.y) <= rectified_dy);
++  }
+ 
+   // How many pyramid levels to track
+   int pyr_levels = 5;
+diff --git a/drone/code/jetson-openvins-ego/open_vins/ov_core/src/track/TrackKLT.cpp b/drone/code/jetson-openvins-ego/open_vins/ov_core/src/track/TrackKLT.cpp
+--- a/drone/code/jetson-openvins-ego/open_vins/ov_core/src/track/TrackKLT.cpp
++++ b/drone/code/jetson-openvins-ego/open_vins/ov_core/src/track/TrackKLT.cpp
+@@ -320,7 +320,10 @@
+     }
+     // If it is a good track, and also tracked from left to right
+     // Else track it as a mono feature in just the left image
+-    if (mask_ll[i] && found_right && mask_rr[index_right]) {
++    // Reject only the inconsistent right observation. Preserve a valid left-only track.
++    if (found_right && mask_ll[i] && mask_rr[index_right] && !stereo_ok(pts_left_new[i].pt, pts_right_new[index_right].pt))
++      mask_rr[index_right] = 0;
++    if (mask_ll[i] && found_right && mask_rr[index_right]) {
+       // Ensure we do not have any bad KLT tracks (i.e., points are negative)
+       if (pts_right_new.at(index_right).pt.x < 0 || pts_right_new.at(index_right).pt.y < 0 ||
+           (int)pts_right_new.at(index_right).pt.x >= img_right.cols || (int)pts_right_new.at(index_right).pt.y >= img_right.rows)
+@@ -685,7 +688,7 @@
+         //  2) Otherwise we will treat this as just a monocular track of the feature
+         // TODO: we should check to see if we can combine this new feature and the one in the right
+         // TODO: seems if reject features which overlay with right features already we have very poor tracking perf
+-        if (!oob_left && !oob_right && mask[i] == 1) {
++        if (!oob_left && !oob_right && mask[i] == 1 && stereo_ok(pts0_new[i], pts1_new[i])) {
+           // update the uv coordinates
+           kpts0_new.at(i).pt = pts0_new.at(i);
+           kpts1_new.at(i).pt = pts1_new.at(i);
+@@ -855,7 +858,19 @@
+   std::vector<uchar> mask_klt;
+   std::vector<float> error;
+   cv::TermCriteria term_crit = cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 30, 0.01);
+-  cv::calcOpticalFlowPyrLK(img0pyr, img1pyr, pts0, pts1, mask_klt, error, win_size, pyr_levels, term_crit, cv::OPTFLOW_USE_INITIAL_FLOW);
++  cv::calcOpticalFlowPyrLK(img0pyr, img1pyr, pts0, pts1, mask_klt, error, win_size, pyr_levels, term_crit, cv::OPTFLOW_USE_INITIAL_FLOW);
++  if (fb_px > 0) {
++    std::vector<cv::Point2f> back = pts0;
++    std::vector<uchar> status;
++    std::vector<float> back_error;
++    cv::calcOpticalFlowPyrLK(img1pyr, img0pyr, pts1, back, status, back_error, win_size, pyr_levels, term_crit,
++                             cv::OPTFLOW_USE_INITIAL_FLOW);
++    for (size_t i = 0; i < pts0.size(); ++i) {
++      const cv::Point2f d = back[i] - pts0[i];
++      if (!status[i] || !(d.dot(d) <= fb_px * fb_px))
++        mask_klt[i] = 0;
++    }
++  }
+ 
+   // Normalize these points, so we can then do ransac
+   // We don't want to do ransac on distorted image uvs since the mapping is nonlinear
+diff --git a/drone/code/jetson-openvins-ego/open_vins/ov_msckf/src/core/VioManagerOptions.h b/drone/code/jetson-openvins-ego/open_vins/ov_msckf/src/core/VioManagerOptions.h
+--- a/drone/code/jetson-openvins-ego/open_vins/ov_msckf/src/core/VioManagerOptions.h
++++ b/drone/code/jetson-openvins-ego/open_vins/ov_msckf/src/core/VioManagerOptions.h
+@@ -430,7 +430,12 @@
+   int grid_y = 5;
+ 
+   /// Will check after doing KLT track and remove any features closer than this
+-  int min_px_dist = 10;
++  int min_px_dist = 10;
++
++  /// Optional KLT consistency gates (pixels), both off by default
++  double klt_fb_px = 0;
++  double klt_rectified_dy = 0;
++  int klt_window = 15;
+ 
+   /// What type of pre-processing histogram method should be applied to images
+   ov_core::TrackBase::HistogramMethod histogram_method = ov_core::TrackBase::HistogramMethod::HISTOGRAM;
+@@ -464,7 +469,10 @@
+       parser->parse_config("fast_threshold", fast_threshold);
+       parser->parse_config("grid_x", grid_x);
+       parser->parse_config("grid_y", grid_y);
+-      parser->parse_config("min_px_dist", min_px_dist);
++      parser->parse_config("min_px_dist", min_px_dist);
++      parser->parse_config("klt_fb_px", klt_fb_px, false);
++      parser->parse_config("klt_rectified_dy", klt_rectified_dy, false);
++      parser->parse_config("klt_window", klt_window, false);
+       std::string histogram_method_str = "HISTOGRAM";
+       parser->parse_config("histogram_method", histogram_method_str);
+       if (histogram_method_str == "NONE") {
+@@ -495,7 +503,8 @@
+     PRINT_DEBUG("  - num_pts: %d\n", num_pts);
+     PRINT_DEBUG("  - fast threshold: %d\n", fast_threshold);
+     PRINT_DEBUG("  - grid X by Y: %d by %d\n", grid_x, grid_y);
+-    PRINT_DEBUG("  - min px dist: %d\n", min_px_dist);
++    PRINT_DEBUG("  - min px dist: %d\n", min_px_dist);
++    PRINT_DEBUG("  - KLT forward-backward: %.3f, rectified dy: %.3f, window: %d\n", klt_fb_px, klt_rectified_dy, klt_window);
+     PRINT_DEBUG("  - hist method: %d\n", (int)histogram_method);
+     PRINT_DEBUG("  - knn ratio: %.3f\n", knn_ratio);
+     PRINT_DEBUG("  - track frequency: %.1f\n", track_frequency);
+diff --git a/drone/code/jetson-openvins-ego/open_vins/ov_msckf/src/core/VioManager.cpp b/drone/code/jetson-openvins-ego/open_vins/ov_msckf/src/core/VioManager.cpp
+--- a/drone/code/jetson-openvins-ego/open_vins/ov_msckf/src/core/VioManager.cpp
++++ b/drone/code/jetson-openvins-ego/open_vins/ov_msckf/src/core/VioManager.cpp
+@@ -132,7 +132,8 @@
+   if (params.use_klt) {
+     trackFEATS = std::shared_ptr<TrackBase>(new TrackKLT(state->_cam_intrinsics_cameras, init_max_features,
+                                                          state->_options.max_aruco_features, params.use_stereo, params.histogram_method,
+-                                                         params.fast_threshold, params.grid_x, params.grid_y, params.min_px_dist));
++                                                         params.fast_threshold, params.grid_x, params.grid_y, params.min_px_dist,
++                                                         params.klt_fb_px, params.klt_rectified_dy, params.klt_window));
+   } else {
+     trackFEATS = std::shared_ptr<TrackBase>(new TrackDescriptor(
+         state->_cam_intrinsics_cameras, init_max_features, state->_options.max_aruco_features, params.use_stereo, params.histogram_method,
