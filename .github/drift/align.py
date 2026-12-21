@@ -99,6 +99,26 @@ class Registration:
         height = -d / np.sqrt(1.0 + a * a + b * b)
         return tilt, height
 
+    def refine_level(self, level, depth, axes):
+        # 有抖动时按光轴量测拟合，消除按邻点平滑度筛选平面引起的尺度偏差。
+        tilt, height = level
+        rays = self.rays @ axes.T
+        predicted = -height / np.minimum(-0.02, rays @ tilt[2])
+        support = (np.nan_to_num(depth) > 0.12) & (np.abs(depth - predicted) < 0.03)
+        if support.sum() < 100:
+            return level
+        weights = predicted[support] ** 2
+        design = rays[support] * weights[:, None]
+        values = weights / depth[support]
+        gamma, _, rank, _ = np.linalg.lstsq(design, values, rcond=None)
+        if rank < 3 or gamma[2] >= 0:
+            return level
+        height = 1.0 / np.linalg.norm(gamma)
+        n = -height * gamma
+        if np.linalg.norm(n[:2]) > 0.024:
+            return level
+        return matrix(Rotation.from_rotvec([n[1], -n[0], 0.0])), height
+
     def heading(self, walls):
         # 方柱侧面可能相互垂直。四倍角消除正反和直角的歧义。
         # 以首次可靠的观测为参考，不预设方向；无一致方向时沿用陀螺仪。
@@ -173,6 +193,8 @@ class Registration:
         vertical = N @ A[2]
         flat = abs(vertical) > 0.995
         level = self.level(P[flat] @ A.T)
+        if self.noisy and level is not None:
+            level = self.refine_level(level, depth, A)
         tilt, height = level if level is not None else (np.eye(3), None)
         mask = (abs(vertical) < 0.025) & (np.sum(N * N, axis=2) > 0.9)
         yaw = 0.0 if self.noisy else self.heading(N[mask] @ (tilt @ A).T)

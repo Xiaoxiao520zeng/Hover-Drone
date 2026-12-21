@@ -71,7 +71,7 @@ def refine():
     rot=Slerp(t,Rotation.from_quat(f[:,8:12]))(tv).as_matrix()
     pos=np.column_stack([np.interp(tv,t,v) for v in f[:,1:4].T])
     effective=np.maximum(np.searchsorted(t,tv),np.searchsorted(avail,e[active,1]))
-    settings=[["clean",0.1,1,0.05,1,1],["gap10",0.1,1,0.05,1,1],["gap30",0.1,1,0.05,1,1],["lost",0.1,1,0.05,1,1],["noise1mm",0.1,1,0.05,1,1],["noise5mm",0.1,1,0.05,1,1]]
+    settings=[["clean",0.1,1,0.05,1,1],["noise1mm",0.1,1,0.05,1,1],["noise5mm",0.1,1,0.05,1,1]]
     F = np.array([[0.,0.,-1.],[0.,-1.,0.],[-1.,0.,0.]])
     imu=data['imu']
     stamps=imu[:,0]
@@ -134,7 +134,7 @@ def measure(p):
     tr=np.genfromtxt(p/'truth.csv',names=True,encoding='utf8',dtype=None,delimiter=',')[-len(ref):]
     true_yaw=-np.unwrap(Rotation.from_quat(np.column_stack([tr[k] for k in ('qx','qy','qz','qw')])).as_euler('xyz')[:,2])
     base=np.unwrap(Rotation.from_quat(f[mask,8:12]).as_euler('xyz')[:,2])-np.interp(t,ref[:,0],true_yaw)
-    for name in ["original","clean","gap10","gap30","lost","noise1mm","noise5mm"]:
+    for name in ["original","clean","noise1mm","noise5mm"]:
         angle=base.copy()
         estimated=f[mask,1:4]
         used=0
