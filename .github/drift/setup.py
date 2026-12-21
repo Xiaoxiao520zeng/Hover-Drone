@@ -128,3 +128,7 @@ if 'range' in opts:
         replace(folder/'observer.py',"float(os.environ.get('LINES', '0'))","0.05")
     if 'lightaxis' in opts:
         replace(folder/'observer.py',"float(os.environ.get('LINES', '0'))","0.015")
+    if 'hybrid' in opts:
+        replace(folder/'observer.py',"float(os.environ.get('FLOW','1'))","15")
+    if 'nophoto' in opts:
+        replace(folder/'observer.py',"float(os.environ.get('FLOW','1'))","0")

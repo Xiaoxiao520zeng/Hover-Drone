@@ -32,7 +32,7 @@ if [[ -s "$result/state_estimate.txt" ]]; then
     head -2 "$result/state_estimate.txt" | cut -c1-290
     tail -1 "$result/state_estimate.txt" | cut -c1-290
 fi
-if test -e "$result/observer.log"; then tail -20 "$result/observer.log"; fi
+if test -e "$result/observer.log"; then head -20 "$result/observer.log"; tail -10 "$result/observer.log"; fi
 if [[ $status != 0 ]]; then
     tail -35 "$result/launch.log" || true
     tail -25 "$result/sitl.log" || true

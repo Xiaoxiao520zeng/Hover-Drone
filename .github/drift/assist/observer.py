@@ -15,7 +15,9 @@ import tf2_ros
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Image, Imu
-from align import Registration
+from align import Registration, matrix
+
+from_matrix = Rotation.from_matrix if hasattr(Rotation, "from_matrix") else Rotation.from_dcm
 
 
 def vector(v):
@@ -32,19 +34,21 @@ class Observer:
         camera = np.asarray(right['T_imu_cam'], float)
         self.arm = self.offset + self.F @ camera[:3, 3]
         self.optical = self.F @ camera[:3, :3]
-        self.reg = Registration(right['intrinsics'], interval=.1, heading=float(os.environ.get('LINES', '0')), iterations=2)
-        self.lock = threading.Lock()
+        self.reg = Registration(right['intrinsics'], interval=.1, heading=float(os.environ.get('LINES', '0')), iterations=2, flow=float(os.environ.get('FLOW','1')))
+        self.lock = threading.RLock()
         self.gyro = {}
         self.previous = None
         self.last = None
         self.history = deque(maxlen=180)
         self.images = deque(maxlen=8)
+        self.right = {}
         self.queue = deque(maxlen=20)
         self.raw = []
         self.tf = tf2_ros.TransformBroadcaster()
         self.pub = rospy.Publisher('/forest/odomimu', Odometry, queue_size=30, tcp_nodelay=True)
         self.subs = [
             rospy.Subscriber('/oak/imu/data', Imu, self.on_imu, queue_size=500, tcp_nodelay=True),
+            rospy.Subscriber('/oak/right/image_rect', Image, self.on_right, queue_size=10, buff_size=4*1024*1024),
             rospy.Subscriber('/oak/stereo/image_raw', Image, self.on_depth, queue_size=8, buff_size=8*1024*1024),
             rospy.Subscriber('/ov_msckf/odomimu', Odometry, self.on_odom, queue_size=50, tcp_nodelay=True)]
         rospy.on_shutdown(self.save)
@@ -71,16 +75,25 @@ class Observer:
                 if dt <= 0:
                     return
                 if dt > .06:
-                    rospy.logerr('missing gyro samples, %.4f s', dt)
+                    rospy.signal_shutdown('missing gyro samples, %.4f s' % dt)
                     return
-                R = R @ Rotation.from_rotvec(.5*(w0+w)*dt).as_matrix()
+                R = R @ matrix(Rotation.from_rotvec(.5*(w0+w)*dt))
             self.previous = k,w,R
             # The 100 Hz simulator averages over the 10 ms ending at this stamp.
             # Advance the half-window with the latest available measured rate.
-            self.gyro[k] = R @ Rotation.from_rotvec(.005*w).as_matrix()
+            self.gyro[k] = R @ matrix(Rotation.from_rotvec(.005*w))
             if len(self.gyro) > 400:
                 del self.gyro[next(iter(self.gyro))]
             self.publish_ready()
+
+    def on_right(self,msg):
+        if msg.encoding != 'mono8' or msg.header.frame_id != 'oak_right_camera_optical_frame':
+            return
+        frame = np.frombuffer(msg.data,dtype=np.uint8).reshape(msg.height,msg.step)[:,:msg.width]
+        with self.lock:
+            self.right[msg.header.stamp.to_nsec()] = frame
+            if len(self.right)>20:
+                del self.right[next(iter(self.right))]
 
     def on_depth(self,msg):
         if msg.encoding != '16UC1' or msg.header.frame_id != 'oak_right_camera_optical_frame':
@@ -118,7 +131,10 @@ class Observer:
     def register(self,k):
         # A frame cannot affect any odometry already published.
         while self.images and self.images[0][0] <= k:
+            if self.images[0][0] not in self.right and k-self.images[0][0]<40000000:
+                break
             t,img = self.images.popleft()
+            photo = self.right.pop(t,None)
             while len(self.history)>=2 and self.history[1][0] <= t:
                 self.history.popleft()
             if not self.history or self.history[0][0]>t:
@@ -128,14 +144,14 @@ class Observer:
                 t1,p1,A1 = self.history[1]
                 f=(t-t0)/(t1-t0)
                 p=p+f*(p1-p)
-                A=A@Rotation.from_rotvec(f*Rotation.from_matrix(A.T@A1).as_rotvec()).as_matrix()
-            self.reg.add(t*1e-9,p+A@self.arm,A@self.optical,img)
+                A=A@matrix(Rotation.from_rotvec(f*from_matrix(A.T@A1).as_rotvec()))
+            self.reg.add(t*1e-9,p+A@self.arm,A@self.optical,img,photo)
 
     def process(self,msg,k,B):
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation
         Q = np.array([q.x,q.y,q.z,q.w])
-        A = Rotation.from_quat(Q).as_matrix()@self.F.T
+        A = matrix(Rotation.from_quat(Q))@self.F.T
         fc = vector(p)-A@self.offset
         D = B@A.T
         if self.last is None:
@@ -147,11 +163,11 @@ class Observer:
             x = x0+.5*(D+D0)@(fc-prev)
         self.last = k,fc,D,x
         self.history.append((k,x,B))
-        self.raw.append([k*1e-9,*fc,*Rotation.from_matrix(A).as_quat()])
+        self.raw.append([k*1e-9,*fc,*from_matrix(A).as_quat()])
         self.register(k)
         pos,axes = self.reg.correct(x+B@self.offset,B@self.F)
         p.x,p.y,p.z = pos
-        q.x,q.y,q.z,q.w = Rotation.from_matrix(axes).as_quat()
+        q.x,q.y,q.z,q.w = from_matrix(axes).as_quat()
         # Rotate global position covariance. IMU-frame errors and child twists
         # retain their basis. This is not a calibrated posterior covariance.
         J = np.eye(6)
