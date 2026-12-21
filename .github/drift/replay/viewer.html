@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Hover Drone · 机身三维查看</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;color:#132f38;background:#eef3f4;font:15px 'Microsoft YaHei','Noto Sans CJK SC',sans-serif}
+main{height:100dvh;min-height:330px;isolation:isolate;position:relative;background:radial-gradient(ellipse at center,#fff 4%,#e6edef 87%)}
+header,footer,nav,.tabs{position:absolute;display:flex;align-items:center;gap:10px}
+header{top:26px;left:3.5%;right:3.5%;justify-content:space-between;pointer-events:none}
+h1{font-size:clamp(19px,2vw,27px);letter-spacing:.05em;margin:0;line-height:1.4}h1 b{color:#107c76;margin-left:7px;font-weight:600}
+small{color:#4a6570;font-size:14px;letter-spacing:.02em}#summary{display:flex;gap:25px;text-align:right}
+#summary strong{font:600 20px ui-monospace,monospace;display:block}#summary small{font-size:13px;display:block;margin:5px 0 0}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;z-index:-1}
+canvas:active{cursor:grabbing}.tabs{top:107px;left:3.5%;padding:4px;background:#dce8eb;border-radius:12px;gap:3px}
+button{border:0;background:transparent;color:inherit;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;padding:10px 15px;border-radius:9px;white-space:nowrap;transition:background .15s,color .15s}
+button:focus-visible{outline:3px solid #109994}button:hover{background:#d0e2e4}button[aria-pressed=true]{background:#143d44;color:#fff}
+nav{justify-content:center;bottom:62px;left:50%;transform:translateX(-50%);background:#fffffff2;box-shadow:0 3px 22px #1e3a4420;border:1px solid #d3e0e3;border-radius:13px;padding:5px;gap:3px}
+nav i{display:block;width:1px;background:#d7e3e6;height:24px;margin:0 4px}
+footer{bottom:19px;left:3.5%;right:3.5%;justify-content:space-between;color:#47636e;font-size:13px}
+#hint{position:absolute;top:168px;left:3.5%;line-height:1.9;color:#4b6371;pointer-events:none;font-size:14px}
+#hint span{display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:3px}
+#load{position:absolute;top:46%;width:100%;text-align:center;font-size:16px;pointer-events:none}
+@media(max-width:720px){header{top:16px}#summary{gap:10px}#summary strong{font-size:14px}#summary small{font-size:11px}#summary>div:last-child{display:none}
+.tabs{top:85px;left:50%;transform:translateX(-50%)}#hint{top:137px;font-size:12px;left:0;width:100%;text-align:center}
+#hint br{display:none}#hint span{margin-left:8px}header small{font-size:12px}nav{max-width:96%;gap:0;bottom:62px}nav button{font-size:13px;padding:10px 8px}
+footer{display:block;text-align:center;font-size:11px;line-height:1.7;bottom:11px}footer span{display:block}}
+@media(max-height:540px){header{top:8px}header small,footer,#hint,#summary{display:none}.tabs{top:6px;left:auto;right:2%;transform:none}nav{bottom:10px}button{padding:7px 12px}}
+</style>
+</head><body>
+<main>
+<header><div><h1>HOVER DRONE <b>V2</b></h1><small>无机械臂机身 · 原始 SDF 装配</small></div>
+<div id="summary"><div><strong>255 mm</strong><small>对角轴距</small></div><div><strong>152.4 mm</strong><small>桨径</small></div><div><strong>187.4 mm</strong><small>机身高度</small></div></div></header>
+<canvas tabindex="0" aria-label="拖动查看机身，滚轮或双指缩放"></canvas>
+<div class="tabs" aria-label="显示模式"><button data-mode="0" aria-pressed="true">原始外观</button><button data-mode="1" aria-pressed="false">叠加碰撞体</button><button data-mode="2" aria-pressed="false">仅碰撞体</button></div>
+<div id="hint">5 个网格 · 181,745 个三角面</div>
+<div id="load">正在读取内嵌机身网格…</div>
+<nav aria-label="相机控制"><button id="home">复位</button><button id="front">机头</button><button id="back">机尾</button><button id="top">俯视</button><i></i><button id="out" aria-label="缩小">−</button><button id="in" aria-label="放大">＋</button><button id="auto" aria-pressed="false">旋转</button></nav>
+<footer><span>拖动旋转 · 滚轮或双指缩放</span><span>仅供静态几何检查 · 不连接飞控或相机</span></footer>
+</main>
+<script>
+'use strict';
+const meshData=__MESHES__;
+const encoded='__BUFFER__';
+const $=s=>document.querySelector(s),canvas=$('canvas'),gl=canvas.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:true});
+const add=(a,b)=>a.map((x,i)=>x+b[i]),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),unit=a=>a.map(v=>v/Math.hypot(...a));
+const cross=([a,b,c],[x,y,z])=>[b*z-c*y,c*x-a*z,a*y-b*x];
+let yaw=-.64,pitch=.39,zoom=1,mode=0,auto=false,parts=[],program,eyeLoc,projLoc,rawLoc,opacity;
+function shader(kind,source){
+ const s=gl.createShader(kind);
+ gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;
+}
+function fit(){
+ const scale=Math.min(devicePixelRatio,2);
+ canvas.width=Math.round(canvas.clientWidth*scale);
+ canvas.height=Math.round(canvas.clientHeight*scale);
+ gl.viewport(0,0,canvas.width,canvas.height);
+}
+function draw(){
+ if(!parts.length)return;
+ const aspect=canvas.width/canvas.height;
+ const dir=[Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch)];
+ const dist=.85*Math.max(1,1.14/aspect);
+ const eye=add([0,0,.083],dir.map(x=>x*dist)),X=unit(cross([0,0,1],dir)),Y=cross(dir,X);
+ const f=3.82*zoom*(canvas.clientHeight<540 ? .9:1);
+ const z0=.02,z1=5*dist,q=(z1+z0)/(z0-z1),r=2*z1*z0/(z0-z1);
+ const v=[];
+ for(let i=0;i<3;i++)v.push(f*X[i]/aspect,f*Y[i],q*dir[i],-dir[i]);
+ v.push(-f*dot(X,eye)/aspect,-f*dot(Y,eye),r-q*dot(dir,eye),dot(dir,eye));
+ gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.useProgram(program);gl.uniform3fv(eyeLoc,eye);gl.uniformMatrix4fv(projLoc,false,v);
+ gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
+ if(mode!=2){
+  gl.uniform1i(rawLoc,0);
+  for(const part of parts.slice(0,7)){gl.bindVertexArray(part.va);gl.drawElements(gl.TRIANGLES,part.count,gl.UNSIGNED_INT,0)}
+ }
+ if(mode!=0){
+  gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniform1i(rawLoc,1);gl.depthMask(false);
+  gl.uniform1f(opacity,mode==1 ? .18:.27);
+  gl.bindVertexArray(parts[7].va);gl.drawArrays(gl.TRIANGLES,0,parts[7].count);
+  gl.disable(gl.DEPTH_TEST);gl.uniform1f(opacity,mode==1 ? .65:.95);
+  gl.bindVertexArray(parts[8].va);gl.drawArrays(gl.LINES,0,parts[8].count);
+  gl.depthMask(true);gl.disable(gl.BLEND);
+ }
+}
+async function start(){
+ if(!gl)throw Error('WebGL 2');
+ const b=Uint8Array.from(atob(encoded),x=>x.charCodeAt(0));
+ const binary=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+ program=gl.createProgram();
+ gl.attachShader(program,shader(gl.VERTEX_SHADER,`#version 300 es
+ precision highp float;
+ layout(location=0) in vec3 p;
+ layout(location=1) in vec3 norm;
+ layout(location=2) in vec3 rgb;
+ layout(location=3) in float shade;
+ out vec3 world,N,color;
+ out float ao;
+ uniform mat4 vp;
+ void main(){world=p;N=norm;color=rgb;ao=shade;gl_Position=vp*vec4(p,1.);}`));
+ gl.attachShader(program,shader(gl.FRAGMENT_SHADER,`#version 300 es
+ precision highp float;
+ in vec3 world,N,color;
+in float ao;
+out vec4 pixel;
+uniform vec3 eye;
+uniform bool raw;
+uniform float opacity;
+void main(){
+    if(raw){pixel=vec4(color,opacity);return;}
+    vec3 key=vec3(.72,-.38,.86);
+    vec3 n=normalize(N), v=normalize(eye-world);
+    if(dot(n,v)<-0.01) n=-n;
+    vec3 l=normalize(key), back=normalize(vec3(-l.xy,.52)), h=normalize(l+v);
+    float sun=max(0.,dot(n,l));
+    vec3 diffuse=vec3(0.34,0.38,0.43)+vec3(.32,.34,.35)*n.z;
+    diffuse+=vec3(1.03,0.92,0.80)*sun+vec3(.26,.31,.43)*max(0.,dot(n,back));
+    float spec=pow(max(0.,dot(n,h)),52.)*.38;
+    float edge=pow(1.-clamp(dot(n,v),0.,1.),4.);
+    float blue=pow(max(0.,dot(n,normalize(back+v))),48.);
+    vec3 illum=(pow(max(color,vec3(0.005)),vec3(2.15))*diffuse
+          + vec3(.95,.94,.95)*spec + vec3(.24,.35,.46)*blue
+          + vec3(.075,.105,.138)*edge + vec3(.0025,.003,.0035)) * clamp(ao,.10,1.);
+    pixel=vec4(pow(illum,vec3(1./2.14)),1.);
+}
+`));
+ gl.linkProgram(program);
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+ eyeLoc=gl.getUniformLocation(program,'eye');projLoc=gl.getUniformLocation(program,'vp');
+ rawLoc=gl.getUniformLocation(program,'raw');opacity=gl.getUniformLocation(program,'opacity');
+ for(const [name,offset,n,ix] of meshData){
+    const va=gl.createVertexArray();gl.bindVertexArray(va);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    const stride=(ix?10:6)*4;
+    gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(binary,offset,stride*n),gl.STATIC_DRAW);
+    for(const [index,size,ptr] of (ix?[[0,3,0],[1,3,12],[2,3,24],[3,1,36]]:[[0,3,0],[2,3,12]])){
+       gl.enableVertexAttribArray(index);gl.vertexAttribPointer(index,size,gl.FLOAT,false,stride,ptr);
+    }
+    if(ix){
+     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(binary,offset+n*stride,ix),gl.STATIC_DRAW);
+    }
+    parts.push({va,count:ix||n});
+ }
+ fit();draw();if(gl.getError()!==gl.NO_ERROR)throw Error('WebGL draw');
+ $('#load').hidden=true;document.body.dataset.ready='ok';
+}
+function pause(){auto=false;$('#auto').setAttribute('aria-pressed','false');$('#auto').textContent='旋转'}
+function look(y,p){pause();yaw=y;pitch=p;zoom=1;draw()}
+function magnify(r){zoom=Math.max(.55,Math.min(4,zoom*r));draw()}
+function orbit(dx,dy){yaw-=dx*.008;pitch=Math.max(-1.55,Math.min(1.55,pitch+dy*.008));draw()}
+for(const btn of document.querySelectorAll('[data-mode]'))btn.onclick=()=>{
+ mode=Number(btn.dataset.mode);
+ for(const x of document.querySelectorAll('[data-mode]'))x.setAttribute('aria-pressed',String(x===btn));
+ $('#hint').innerHTML=mode==0?'5 个网格 · 181,745 个三角面':'<span style="background:#06999a"></span>26 个机身碰撞体<br><span style="background:#e88f4c"></span>4 个桨叶扫掠圆柱';
+ draw();
+};
+$('#home').onclick=()=>look(-.64,.39);
+$('#front').onclick=()=>look(0,.07);$('#back').onclick=()=>look(Math.PI,.07);$('#top').onclick=()=>look(-Math.PI/2,1.5707);
+$('#in').onclick=()=>magnify(1.18);$('#out').onclick=()=>magnify(1/1.18);
+$('#auto').onclick=()=>{
+ if(auto){pause();return}
+ auto=true;$('#auto').setAttribute('aria-pressed','true');$('#auto').textContent='暂停';
+ let last=performance.now();
+ function turn(t){if(auto){yaw+=Math.min(64,t-last)*.00043;last=t;draw();requestAnimationFrame(turn)}}
+ requestAnimationFrame(turn)
+};
+const pointers=new Map();
+canvas.onpointerdown=e=>{pause();canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY])};
+canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>pointers.delete(e.pointerId);
+canvas.onpointermove=e=>{
+ let a=pointers.get(e.pointerId),b=[e.clientX,e.clientY];if(!a)return;
+ let other=[...pointers.values()].find(x=>x!==a);
+ if(other){
+  const d=q=>Math.hypot(q[0]-other[0],q[1]-other[1]);
+  magnify(d(b)/Math.max(d(a),1))
+ }else orbit(b[0]-a[0],b[1]-a[1]);
+ pointers.set(e.pointerId,b);
+};
+canvas.addEventListener('wheel',e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.0015))},{passive:false});
+window.onkeydown=e=>{if(e.key.startsWith('Arrow')){e.preventDefault();pause();orbit(e.key=='ArrowLeft'?12:e.key=='ArrowRight'?-12:0,e.key=='ArrowUp'?12:e.key=='ArrowDown'?-12:0)}};
+window.onresize=()=>{if(gl){fit();draw()}};
+start().catch(e=>{document.body.dataset.ready='error';$('#load').textContent='此浏览器无法显示模型，请使用支持 WebGL 2 的新版浏览器。';console.error(e)});
+</script></body></html>
