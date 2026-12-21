@@ -5,11 +5,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hover-validation-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[geometry-only]') }}
+  group: hover-validation-${{ contains(github.event.head_commit.message, '[drift]') && github.sha || github.ref }}-${{ contains(github.event.head_commit.message, '[geometry-only]') }}
   cancel-in-progress: true
 jobs:
   geometry:
-    if: ${{ !contains(github.event.head_commit.message, '[forest-repeat]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[forest-repeat]') && !contains(github.event.head_commit.message, '[drift]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -29,7 +29,7 @@ jobs:
         if: contains(github.event.head_commit.message, '[geometry-only]')
         run: python3 .github/hover-check/r17.py
   build:
-    if: ${{ !contains(github.event.head_commit.message, '[geometry-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[geometry-only]') && !contains(github.event.head_commit.message, '[audit-only]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +75,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   flight:
-    if: ${{ !contains(github.event.head_commit.message, '[forest-repeat]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[forest-repeat]') && !contains(github.event.head_commit.message, '[drift]') }}
     runs-on: ubuntu-24.04
     needs: build
     strategy:
@@ -124,7 +124,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
   ground-guards:
-    if: contains(github.event.head_commit.message, '[check-v2]') && !contains(github.event.head_commit.message, '[forest-repeat]')
+    if: contains(github.event.head_commit.message, '[check-v2]') && !contains(github.event.head_commit.message, '[forest-repeat]') && !contains(github.event.head_commit.message, '[drift]')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -156,7 +156,7 @@ jobs:
             "$RUNNER_TEMP/prior-drone/code/jetson-openvins-ego/sim/hover_sitl/ardupilot-4.6.3-liftoff.patch" \
             drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
   forest-v2:
-    if: contains(github.event.head_commit.message, '[check-v2]')
+    if: contains(github.event.head_commit.message, '[check-v2]') && !contains(github.event.head_commit.message, '[drift]')
     runs-on: ubuntu-24.04
     needs: build
     strategy:
@@ -239,3 +239,33 @@ jobs:
           trials=(prior/forest-v2-*/forest-*)
           test "${#trials[@]}" = "2"
           python .github/hover-check/audit-forest.py "${trials[@]}"
+  sensor-audit:
+    if: contains(github.event.head_commit.message, '[sensor-audit]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/drift
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50703995805
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: forest-v2-*
+          path: records/a
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50705431096
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: forest-v2-*
+          path: records/b
+      - name: Compare motion, inertial data, and VIO in the same coordinate system
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          pip install -q numpy scipy
+          python .github/drift/inertial.py records/*/*/forest-*
