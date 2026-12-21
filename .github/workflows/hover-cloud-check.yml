@@ -280,36 +280,52 @@ jobs:
           source "$RUNNER_TEMP/venv/bin/activate"
           pip install -q numpy scipy
           python .github/drift/inertial.py records/*/*/forest-*
-  registration-checks:
-    if: contains(github.event.head_commit.message, '[test-plane]')
+  range:
+    if: contains(github.event.head_commit.message, '[range-study]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: raw23, run: 50703995805, artifact: forest-v2-raw}
+          - {label: raw71, run: 50705431096, artifact: forest-v2-raw-batch2-71}
+          - {label: ideal71, run: 50705431096, artifact: forest-v2-raw-ideal-71}
+          - {label: matched23, run: 50703995805, artifact: forest-v2-matched}
+          - {label: matched71, run: 50705431096, artifact: forest-v2-matched-batch2-71}
+    name: range ${{ matrix.label }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
           sparse-checkout: .github
-      - name: Check ROS Noetic numerical dependencies and unit tests in isolation
+      - uses: actions/checkout@v5
+        with:
+          ref: 2ef194be4abbd3633c31d713aeb38301a7ad3b73
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: drone
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ matrix.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: ${{ matrix.artifact }}
+          path: record
+      - name: Recover synthetic depth observations then test registration without a map
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
         run: |
-          docker build -f .github/hover-check/Dockerfile -t hover-test .github/hover-check
-          docker run --rm --network none -v "$PWD/.github/drift/candidate:/code:ro" -w /code -e PYTHONDONTWRITEBYTECODE=1 hover-test bash -c 'set -e
-            source /opt/ros/noetic/setup.bash
-            bash -n run.sh
-            python3 -c "import observer, cv2, scipy, numpy; print(cv2.__version__,scipy.__version__,numpy.__version__)"
-            python3 -m unittest -v test_plane_flow'
-      - name: Cross-check newer SciPy and format the three new modules
-        if: always()
-        run: |
-          python3 -m venv "$RUNNER_TEMP/check"
-          source "$RUNNER_TEMP/check/bin/activate"
-          pip install --quiet ruff numpy scipy opencv-python-headless
-          cd .github/drift/candidate
-          ruff format --line-length 104 plane_flow.py observer.py test_plane_flow.py
-          python - <<'PY'
-          from pathlib import Path
-          import json
-          for file in ['plane_flow.py','observer.py','test_plane_flow.py']:
-              print('FORMAT '+json.dumps([file,Path(file).read_text()],ensure_ascii=False))
-          PY
-          ruff check plane_flow.py observer.py test_plane_flow.py
-          python -m unittest -v test_plane_flow
+          python3 -m venv "$RUNNER_TEMP/env"
+          source "$RUNNER_TEMP/env/bin/activate"
+          pip install -q scipy numpy pyyaml opencv-python-headless
+          root="$PWD"
+          folder=("$root"/record/forest-*)
+          cd candidate/drone/code/jetson-openvins-ego
+          python "$root/.github/hover-check/rig.py"
+          python "$root/.github/drift/range-study.py" generate "${folder[0]}"
+          python "$root/.github/drift/range-study.py" refine
+          python "$root/.github/drift/range-study.py" measure "${folder[0]}"

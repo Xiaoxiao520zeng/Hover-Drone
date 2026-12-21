@@ -71,7 +71,7 @@ def refine():
     rot=Slerp(t,Rotation.from_quat(f[:,8:12]))(tv).as_matrix()
     pos=np.column_stack([np.interp(tv,t,v) for v in f[:,1:4].T])
     effective=np.maximum(np.searchsorted(t,tv),np.searchsorted(avail,e[active,1]))
-    settings=[["clean",0.1,1,0.05,1,1],["noAxis",0.1,1,0,1,1],["noPhoto",0.1,1,0.05,1,0],["missing",0.1,1,0.05,1,1],["gyro",0,0,0,0,0]]
+    settings=[["clean",0.1,1,0.05,1,1],["gap10",0.1,1,0.05,1,1],["gap30",0.1,1,0.05,1,1],["lost",0.1,1,0.05,1,1],["noise1mm",0.1,1,0.05,1,1],["noise5mm",0.1,1,0.05,1,1]]
     F = np.array([[0.,0.,-1.],[0.,-1.,0.],[-1.,0.,0.]])
     imu=data['imu']
     stamps=imu[:,0]
@@ -101,6 +101,7 @@ def refine():
             np.savez(name+'.npz',position=p0 if name=='gyro' else rotate(yaw_R),yaw=base_angle if name=='gyro' else delta_yaw,trace=[])
             continue
         engine=Registration(intr)
+        rng=np.random.default_rng(340912)
         if not heading:
             engine.heading=lambda walls: 0.
         traj=p0.copy()
@@ -110,8 +111,14 @@ def refine():
             if index>=len(f):break
             traj[prev:index]=p0[prev:index]@engine.R.T+engine.b
             yaw[prev:index]+=np.arctan2(engine.R[1,0],engine.R[0,0])
-            if name!='missing' or k%10>0:
-                engine.add(stamp,p+B@arm,B@C,img*.001,photos[k] if flow else None)
+            # Dropouts are confined to the localisation input in this offline test.
+            gap={'gap10':10.,'gap30':30.,'lost':np.inf}.get(name,0.)
+            if not 40. <= stamp < 40.+gap:
+                sigma={'noise1mm':1.,'noise5mm':5.}.get(name,0.)
+                z=img*.001
+                if sigma:
+                    z=np.where(img>0,np.rint(img+rng.normal(0,sigma,img.shape))*.001,0.)
+                engine.add(stamp,p+B@arm,B@C,z,photos[k])
             prev=index
         traj[prev:]=p0[prev:]@engine.R.T+engine.b
         yaw[prev:]+=np.arctan2(engine.R[1,0],engine.R[0,0])
@@ -127,7 +134,7 @@ def measure(p):
     tr=np.genfromtxt(p/'truth.csv',names=True,encoding='utf8',dtype=None,delimiter=',')[-len(ref):]
     true_yaw=-np.unwrap(Rotation.from_quat(np.column_stack([tr[k] for k in ('qx','qy','qz','qw')])).as_euler('xyz')[:,2])
     base=np.unwrap(Rotation.from_quat(f[mask,8:12]).as_euler('xyz')[:,2])-np.interp(t,ref[:,0],true_yaw)
-    for name in ["original","clean","noAxis","noPhoto","missing","gyro"]:
+    for name in ["original","clean","gap10","gap30","lost","noise1mm","noise5mm"]:
         angle=base.copy()
         estimated=f[mask,1:4]
         used=0
