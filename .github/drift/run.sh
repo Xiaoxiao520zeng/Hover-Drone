@@ -32,6 +32,7 @@ if [[ -s "$result/state_estimate.txt" ]]; then
     head -2 "$result/state_estimate.txt" | cut -c1-290
     tail -1 "$result/state_estimate.txt" | cut -c1-290
 fi
+if test -e "$result/observer.log"; then tail -20 "$result/observer.log"; fi
 if [[ $status != 0 ]]; then
     tail -35 "$result/launch.log" || true
     tail -25 "$result/sitl.log" || true
@@ -40,8 +41,8 @@ if [[ "$MODE" == flight ]]; then
     cat "$result/geometry.json" "$result/verification.json" || true
     python3 sim/forest100/evaluate.py "$result"
     cat "$result/进度.csv" "$result/逐树净距.csv"
-    python3 /ws/.github/hover-check/audit-forest.py "$result"
     python3 /ws/.github/drift/flight-report.py "$result"
+    python3 /ws/.github/hover-check/audit-forest.py "$result"
 else
     test -s "$result/replay.json"
 fi

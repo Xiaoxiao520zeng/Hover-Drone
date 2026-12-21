@@ -118,3 +118,13 @@ if "small" in opts:
     ros("klt_window",9,"int")
 if "medium" in opts:
     ros("klt_window",11,"int")
+
+if 'range' in opts:
+    import shutil
+    for file in ['align.py','observer.py','supervise.py','run.sh']:
+        shutil.copyfile(Path(__file__).parent/'assist'/file,folder/file)
+    replace(folder/'nav.py','return all(x.get_num_connections()>0 for x in needed)','return ip.get_num_connections()>=2 and dp.get_num_connections()>=2 and all(x.get_num_connections()>0 for x in needed)')
+    if 'axis' in opts:
+        replace(folder/'observer.py',"float(os.environ.get('LINES', '0'))","0.05")
+    if 'lightaxis' in opts:
+        replace(folder/'observer.py',"float(os.environ.get('LINES', '0'))","0.015")
