@@ -15,12 +15,14 @@ def perturb(r):
     return np.eye(3)+k+.5*(k@k)
 
 class Registration:
-    def __init__(self, intrinsics, step=8, interval=.2, strength=1., angular=1., iterations=3):
+    def __init__(self, intrinsics, step=8, interval=.2, strength=1., angular=1., iterations=3, planar=True, lock=True):
         self.fx,self.fy,self.cx,self.cy = intrinsics
         self.step = step
         self.interval = interval
         self.iterations = iterations
         self.key = None
+        self.lock = lock
+        self.planar = planar
         self.angle = 0.
         self.R = np.eye(3)
         self.b = np.zeros(3)
@@ -46,6 +48,10 @@ class Registration:
         keep = (length>1e-7)&valid[1:-1,1:-1]
         for other in [z[1:-1,2:],z[1:-1,:-2],z[2:,1:-1],z[:-2,1:-1]]:
             keep &= (other>0)&(abs(other-z[1:-1,1:-1])<dz)
+        # On a single plane inverse depth is affine in the pixel coordinates.
+        if self.planar:
+            for a,b in [(z[1:-1,2:],z[1:-1,:-2]),(z[2:,1:-1],z[:-2,1:-1])]:
+                keep &= abs(2*a*b/np.maximum(.0001,a+b)-z[1:-1,1:-1])<.00105
         normals = np.zeros_like(points)
         normals[1:-1,1:-1] = np.where(keep[:,:,None],norm/np.maximum(length[:,:,None],1e-10),0.)
         return points,normals,points[valid]
@@ -90,7 +96,10 @@ class Registration:
                 residual = e[usable]
                 weights = 1./(1.+(residual/.006)**2)**2
                 WJ = J.T*weights
-                delta = np.linalg.solve(WJ@J+self.reg, WJ@(J@delta-residual))
+                if self.lock:
+                    delta[:3] = np.linalg.solve(WJ[:3]@N+self.reg[:3,:3], WJ[:3]@(N@delta[:3]-residual))
+                else:
+                    delta = np.linalg.solve(WJ@J+self.reg, WJ@(J@delta-residual))
             else:
                 ok = np.isfinite(delta).all() and np.linalg.norm(delta[:3])<=.08 and np.linalg.norm(delta[3:])<=.02
         if ok:

@@ -43,7 +43,15 @@ def generate(p):
         env['WF']=B@F
         env['dr']=env['WF']@cams[0][:3,:3]@np.linalg.inv(K)@np.array([xs.ravel(),ys.ravel(),np.ones(xs.size)])
         images.append(env['depth'](ref[k,1:4]+B@offset)[::8,::8].copy())
-    np.savez('input.npz',images=images,exposure=exposure,fc=np.loadtxt(p/'fc.csv',delimiter=','))
+    # Synthesize the delivered OAK gyro using the same interpolation and random stream.
+    ts=delivery[delivery[:,0]==0,2]
+    profile=json.loads((p/'profile.json').read_text())
+    eps=np.random.RandomState(profile['seed']).normal(0,[.022,.015,.0195,.00157,.00131,.00157],(len(ts),6))
+    omega=np.column_stack([np.interp(ts,ref[:,0],tr[k]) for k in ('wx','wy','wz')])@F
+    if profile['noise']:
+        omega+=eps[:,3:]
+    print('LEVEL',Rotation.from_quat(q[0]).as_euler('xyz',degrees=True).tolist())
+    np.savez('input.npz',images=images,imu=np.c_[ts,omega],exposure=exposure,fc=np.loadtxt(p/'fc.csv',delimiter=','))
     print('DEPTH',len(images),hashlib.sha256(np.asarray(images).tobytes()).hexdigest())
 
 def refine():
@@ -58,21 +66,44 @@ def refine():
     rot=Slerp(t,Rotation.from_quat(f[:,8:12]))(tv).as_matrix()
     pos=np.column_stack([np.interp(tv,t,v) for v in f[:,1:4].T])
     effective=np.maximum(np.searchsorted(t,tv),np.searchsorted(avail,e[active,1]))
-    for name,interval,wt,wr in [('full',.2,1,1),('short',.1,1,1),('sparse',.4,1,1),('heading',.2,1,1.e10)]:
-        engine=Registration(intr,interval=interval,strength=wt,angular=wr)
-        path=f[:,1:4].copy()
-        yaw=np.zeros(len(path))
+    settings=[["gyro",0,0,0],["yaw",0,0,0],["fused",0.2,1,1],["frq",0.1,1,1],["long",0.4,1,1],["relax",0.2,0.1,1],["guard",0.2,10,1],["gyroPlain",0.2,1,0]]
+    F = np.array([[0.,0.,-1.],[0.,-1.,0.],[-1.,0.,0.]])
+    imu=data['imu']
+    stamps=imu[:,0]
+    w=imu[:,1:]@F.T
+    inc=Rotation.from_rotvec(.5*(w[1:]+w[:-1])*np.diff(stamps)[:,None]).as_quat()
+    path=[[0.,0.,0.,1.]]
+    for l,m,n,s0 in inc:
+        x,y,z,w0=path[-1]
+        path.append([w0*l+x*s0+y*n-z*m,w0*m-x*n+y*s0+z*l,
+                     w0*n+x*m-y*l+z*s0,w0*s0-x*l-y*m-z*n])
+    imu_R=Slerp(stamps,Rotation.from_quat(path))(np.clip(t+0.005,stamps[0],stamps[-1]))
+    raw_R=Rotation.from_quat(f[:,8:12])
+    diff=imu_R*raw_R.inv()
+    delta_yaw=diff.as_euler('xyz')[:,2]
+    yaw_R=Rotation.from_rotvec(np.c_[np.zeros((len(t),2)),delta_yaw])
+    def rotate(corr):
+        incs=np.diff(f[:,1:4],axis=0)
+        corrected=.5*(corr[:-1].apply(incs)+corr[1:].apply(incs))
+        return np.r_[f[:1,1:4],f[:1,1:4]+np.cumsum(corrected,axis=0)]
+    p0=rotate(diff)
+    base_angle=imu_R.as_euler('xyz')[:,2]-raw_R.as_euler('xyz')[:,2]
+    rot=Slerp(t,imu_R)(tv).as_matrix()
+    pos=np.column_stack([np.interp(tv,t,v) for v in p0.T])
+    for name,interval,wt,planar in settings:
+        if interval==0:
+            np.savez(name+'.npz',position=p0 if name=='gyro' else rotate(yaw_R),yaw=base_angle if name=='gyro' else delta_yaw,trace=[])
+            continue
+        engine=Registration(intr,interval=interval,strength=wt,planar=planar,iterations=2)
+        traj=p0.copy()
         prev=0
         for k,(stamp,img,p,B,index) in enumerate(zip(tv,data['images'][active],pos,rot,effective)):
             if index>=len(f):break
-            path[prev:index]=path[prev:index]@engine.R.T+engine.b
-            yaw[prev:index]=engine.angle
+            traj[prev:index]+=engine.b
             engine.add(stamp,p+B@arm,B@C,img*.001)
             prev=index
-        path[prev:]=path[prev:]@engine.R.T+engine.b
-        yaw[prev:]=engine.angle
-        np.savez(name+'.npz',position=path,yaw=yaw,trace=engine.trace)
-
+        traj[prev:]+=engine.b
+        np.savez(name+'.npz',position=traj,yaw=base_angle,trace=engine.trace)
 def measure(p):
     reads=lambda name: np.loadtxt(p/(name+'.csv'),delimiter=',')
     ref,f=reads('reference'),reads('fc')
@@ -84,7 +115,7 @@ def measure(p):
     tr=np.genfromtxt(p/'truth.csv',names=True,encoding='utf8',dtype=None,delimiter=',')[-len(ref):]
     true_yaw=-np.unwrap(Rotation.from_quat(np.column_stack([tr[k] for k in ('qx','qy','qz','qw')])).as_euler('xyz')[:,2])
     base=np.unwrap(Rotation.from_quat(f[mask,8:12]).as_euler('xyz')[:,2])-np.interp(t,ref[:,0],true_yaw)
-    for name in ('original','full','short','sparse','heading'):
+    for name in ["original","gyro","yaw","fused","frq","long","relax","guard","gyroPlain"]:
         angle=base.copy()
         estimated=f[mask,1:4]
         used=0
@@ -92,7 +123,7 @@ def measure(p):
             a=np.load(name+'.npz')
             estimated=a['position'][mask]
             angle+=a['yaw'][mask]
-            used=int(a['trace'][:,2].sum())
+            used=int(a['trace'][:,2].sum()) if a['trace'].size else 0
         diff=estimated-actual
         rms=lambda x: float(np.sqrt(np.mean(x*x)))
         print('RANGE '+json.dumps(dict(method=name,used=used,xy=rms(np.linalg.norm(diff[:,:2],axis=1)),end=diff[-1].tolist(),
