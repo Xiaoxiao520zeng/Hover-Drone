@@ -426,8 +426,8 @@ jobs:
           echo "$RUNNER_TEMP/render/bin" >> "$GITHUB_PATH"
           pip install --quiet numpy scipy pyyaml opencv-python-headless pillow moderngl glcontext imageio-ffmpeg
           if ! test -s /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc; then
-            sudo apt-get -qq update
-            sudo apt-get install --no-install-recommends -y -qq fonts-noto-cjk libegl1 libgl1-mesa-dri
+            if ! apt-cache show fonts-noto-cjk >/dev/null 2>&1; then sudo apt-get -qq update; fi
+            sudo apt-get install --no-install-recommends -y -qq fonts-noto-cjk libegl1 libgl1-mesa-dri || { sudo apt-get -qq update && sudo apt-get install --no-install-recommends -y -qq fonts-noto-cjk libegl1 libgl1-mesa-dri; }
           fi
           mkdir -p out
           (cd candidate/drone/code/jetson-openvins-ego && python "$GITHUB_WORKSPACE/.github/hover-check/rig.py")

@@ -90,7 +90,7 @@ uniform vec3 eye,center;
 uniform float base;
 uniform int studio;
 uniform sampler2D terrain;
-uniform sampler2D cast;
+uniform sampler2D footprint;
 void main(){
     vec4 v=invvp*vec4(uv*2.-1.,.75,1.);
     vec3 d=normalize(v.xyz/v.w-eye);
@@ -108,12 +108,12 @@ void main(){
                 .6*(1.-smoothstep(.0001,.00065,abs(r-.234)));
         c-=.118*line;
         c-=.015*disk;
-        c-=.24*texture(cast,(p-vec2(.014,-.016))/.66+.5).r;
+        c-=.24*texture(footprint,(p-vec2(.014,-.016))/.66+.5).r;
         c-=.18*exp(-dot(p,p)*74.);
     }else{
         vec2 tc=(w.xy+vec2(10.,12.))/vec2(132.,24.);
         c=texture(terrain,tc).rgb;
-        c-=.17*texture(cast,(p-vec2(.28,.34))/.72+.5).r;
+        c-=.17*texture(footprint,(p-vec2(.28,.34))/.72+.5).r;
         c-=.075*exp(-dot(p,p)*17.);
         c=mix(c,haze,smoothstep(3.,23.,s));
         if(d.z>=0.) c=sky;
@@ -247,7 +247,7 @@ def occlusion(ctx,meshes,instances):
         depth=np.frombuffer(dt.read(),np.float32).reshape(n,n)
         proj=(p[:,:3]@screen[:3,:3].T+screen[:3,3])*.5+.5
         a,b=(proj[:,:2]*n).astype(np.int32).T
-        if i==0:cast=depth<.999
+        if i==0:footprint=depth<.999
         visible=depth[b,a]>=proj[:,2]-.0018
         lam=np.maximum(p[:,3:6]@d,0.)
         wt+=lam
@@ -261,8 +261,8 @@ def occlusion(ctx,meshes,instances):
     fb.clear(depth=1.)
     vao.render()
     occ=np.frombuffer(dt.read(),np.float32).reshape(n,n)<.999
-    cast=cv2.GaussianBlur(cv2.resize(occ.astype('f4'),(256,256)),(0,0),4.)
-    shadow=surface(ctx,np.clip(cast*255,0,255).astype('u1'))
+    footprint=cv2.GaussianBlur(cv2.resize(occ.astype('f4'),(256,256)),(0,0),4.)
+    shadow=surface(ctx,np.clip(footprint*255,0,255).astype('u1'))
     shadow.repeat_x=shadow.repeat_y=False
     for a in [fb,dt,vao,buf,dep]:a.release()
     return np.split(aos,np.cumsum([len(a) for a in unitparts[:-1]])),shadow
@@ -274,7 +274,7 @@ class Render:
         self.ctx=ctx=gl.create_standalone_context(backend='egl',require=330)
         print('GL',ctx.info['GL_RENDERER'])
         self.fc,meshes,instances=load_model()
-        ambient,self.cast=occlusion(ctx,meshes,instances)
+        ambient,self.footprint=occlusion(ctx,meshes,instances)
         self.terrain,self.bark,geom=field(ctx,m)
         self.mesh=shader(ctx,mesh_vert,mesh_frag)
         self.trees=shader(ctx,tree_vs,tree_fs)
@@ -294,10 +294,10 @@ class Render:
         self.size=size
         self.target=ctx.simple_framebuffer(size,components=4,samples=msaa)
         self.rgb=ctx.simple_framebuffer(size,components=4) if msaa else self.target
-        self.terrain.use(0); self.bark.use(1); self.cast.use(2)
+        self.terrain.use(0); self.bark.use(1); self.footprint.use(2)
         self.ground['terrain']=0
         self.trees['bark']=1
-        self.ground['cast']=2
+        self.ground['footprint']=2
         print('RENDER prepared',size,msaa,round(time.perf_counter()-start,3))
     def frame(self,p,B,eye,at,fov=40.,studio=False,rot=0.):
         width,height=self.size
