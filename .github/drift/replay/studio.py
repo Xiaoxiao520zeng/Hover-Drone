@@ -89,7 +89,7 @@ uniform mat4 invvp;
 uniform vec3 eye,center;
 uniform float base;
 uniform int studio;
-uniform sampler2D terrain;
+uniform sampler2D terrain,route;
 uniform sampler2D footprint;
 void main(){
     vec4 v=invvp*vec4(uv*2.-1.,.75,1.);
@@ -113,6 +113,12 @@ void main(){
     }else{
         vec2 tc=(w.xy+vec2(10.,12.))/vec2(132.,24.);
         c=texture(terrain,tc).rgb;
+        vec3 path=texture(route,vec2((w.x+1.)/102.,.5)).rgb;
+        float gap=abs(w.y-path.r)*path.g;
+        float aa=clamp(fwidth(gap),.0002,.06)*.6;
+        float alpha=smoothstep(.1,.9,path.b);
+        c=mix(c,vec3(.04,.36,.34),alpha*(1.-smoothstep(.032-aa,.032+aa,gap)));
+        c=mix(c,vec3(.32,.94,.86),alpha*(1.-smoothstep(.023-aa,.023+aa,gap)));
         c-=.17*texture(footprint,(p-vec2(.28,.34))/.72+.5).r;
         c-=.075*exp(-dot(p,p)*17.);
         c=mix(c,haze,smoothstep(3.,23.,s));
@@ -203,15 +209,18 @@ def field(ctx,m):
     for pos in [m.p[0,:2],m.goal[:2]]:
         for radius in [.18,.48,.56]:
             cv2.circle(ground,px(pos),round(radius*scale),(250,248,212),2,cv2.LINE_AA)
-    trace=px(m.p[m.idx[::5],:2])
-    cv2.polylines(ground,[trace],False,(25,113,112),4,cv2.LINE_AA)
-    cv2.polylines(ground,[trace],False,(119,254,231),2,cv2.LINE_AA)
+    track=m.p[m.idx,:2]
+    x=np.arange(10200)/100.-.995
+    y=np.interp(x,np.maximum.accumulate(track[:,0]),track[:,1])
+    route=ctx.texture((10200,1),3,f32(np.c_[y,1/np.hypot(1.,np.gradient(y,.01)),(x>=track[0,0])&(x<=track[-1,0])]),dtype='f4')
+    route.repeat_x=False
+    route.filter=(gl.LINEAR,gl.LINEAR)
     terrain=surface(ctx,ground)
     terrain.repeat_x=terrain.repeat_y=False
     a=seed.normal(size=(20,240)).astype('f4')
     b=seed.normal(size=(94,480)).astype('f4')
     bark=surface(ctx,np.clip(128+cv2.resize(a,(512,512))*47+cv2.resize(b,(512,512))*25,0,255))
-    return terrain,bark,np.array(geo,'f4')
+    return terrain,bark,route,np.array(geo,'f4')
 def occlusion(ctx,meshes,instances):
     # Cosine weighted visibility baked on the actual triangles under stratified directions.
     unitparts=[]
@@ -275,7 +284,7 @@ class Render:
         print('GL',ctx.info['GL_RENDERER'])
         self.fc,meshes,instances=load_model()
         ambient,self.footprint=occlusion(ctx,meshes,instances)
-        self.terrain,self.bark,geom=field(ctx,m)
+        self.terrain,self.bark,self.route,geom=field(ctx,m)
         self.mesh=shader(ctx,mesh_vert,mesh_frag)
         self.trees=shader(ctx,tree_vs,tree_fs)
         self.ground=shader(ctx,quad_vs,floor_fs)
@@ -295,6 +304,8 @@ class Render:
         self.target=ctx.simple_framebuffer(size,components=4,samples=msaa)
         self.rgb=ctx.simple_framebuffer(size,components=4) if msaa else self.target
         self.terrain.use(0); self.bark.use(1); self.footprint.use(2)
+        self.route.use(3)
+        self.ground['route']=3
         self.ground['terrain']=0
         self.trees['bark']=1
         self.ground['footprint']=2
@@ -339,17 +350,19 @@ class Render:
         p,B=self.m.pose(t)
         c=p+B@([.0,.0,.09]-self.fc)
         if kind=='rear':
-            eye=c+np.array([-.86,0,.415])
-            at=c+np.array([.26,0,.015])
+            k=int(np.clip(round(t*100),0,len(self.m.t)-1))
+            lateral=np.interp(p[0]-.82,np.maximum.accumulate(self.m.p[self.m.idx,0]),self.m.p[self.m.idx,1])
+            eye=c+np.array([-.86,.58*(lateral-p[1]),.46])
+            at=c+np.array([.18,.13*(p[1]-lateral),.015])
             fov=41.
         elif kind=='front':
             eye=c+np.array([.75,.44,.28])
             at=c+np.array([-.12,0,.015])
             fov=32.
         elif kind=='high':
-            eye=c+np.array([-1.4,1.12,2.35])
-            at=c+np.array([.29,0.,-.19])
-            fov=36.
+            eye=c+np.array([-.83,.78,1.02])
+            at=c+np.array([-.10,-.09,-.08])
+            fov=35.
         else:
             eye=c+np.array([.35,.82,.27])
             at=c+np.array([.02,0,.015])
