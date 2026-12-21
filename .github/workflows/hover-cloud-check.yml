@@ -280,74 +280,52 @@ jobs:
           source "$RUNNER_TEMP/venv/bin/activate"
           pip install -q numpy scipy
           python .github/drift/inertial.py records/*/*/forest-*
-  drift:
-    if: contains(github.event.head_commit.message, '[drift]') && contains(github.event.head_commit.message, '[check-v2]')
-    needs: build
+  range:
+    if: contains(github.event.head_commit.message, '[range-study]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
-      max-parallel: 8
       matrix:
         include:
-          - {"variant":"gyro-static-sync-fb","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-epi","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-small","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-fb-epi","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-fb-epi-dense","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-          - {"variant":"gyro-static-sync-fb-epi-dense-medium","mode":"replay","seed":23,"camera":"raw","profile":"batch2","rep":1,"prev":50703995805,"artifact":"forest-v2-raw"}
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-    timeout-minutes: 24
-    name: ${{ matrix.mode }} ${{ matrix.variant }} ${{ matrix.camera }} ${{ matrix.profile }} ${{ matrix.seed }} r${{ matrix.rep }}
-    env:
-      CASE: ${{ matrix.variant }}
-      MODE: ${{ matrix.mode }}
-      SEED: ${{ matrix.seed }}
-      CAMERA_PATH: ${{ matrix.camera }}
-      PROFILE: ${{ matrix.profile }}
+          - {label: raw23, run: 50703995805, artifact: forest-v2-raw}
+          - {label: raw71, run: 50705431096, artifact: forest-v2-raw-batch2-71}
+          - {label: ideal71, run: 50705431096, artifact: forest-v2-raw-ideal-71}
+          - {label: matched23, run: 50703995805, artifact: forest-v2-matched}
+          - {label: matched71, run: 50705431096, artifact: forest-v2-matched-batch2-71}
+    name: range ${{ matrix.label }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Check out the reviewed simulation at its immutable commit
-        if: contains(github.event.head_commit.message, '[check-v2]')
-        uses: actions/checkout@v5
+          sparse-checkout: .github
+      - uses: actions/checkout@v5
         with:
           ref: 2ef194be4abbd3633c31d713aeb38301a7ad3b73
-          persist-credentials: false
           path: candidate
+          persist-credentials: false
           sparse-checkout: drone
-      - name: Stage the reviewed drone tree and verify its patch
-        if: contains(github.event.head_commit.message, '[check-v2]')
-        run: |
-          test "$(git -C candidate rev-parse HEAD)" = '2ef194be4abbd3633c31d713aeb38301a7ad3b73'
-          test "$(git hash-object candidate/drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch)" = '03ab447dc8d81db8894af9ed58a564588b177205'
-          mv drone "$RUNNER_TEMP/prior-drone"
-          mv candidate/drone drone
-          sha256sum drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
       - uses: actions/download-artifact@v4
         with:
-          pattern: linux-*
-          merge-multiple: true
-          path: .built
-      - name: Load the immutable motion for paired replay
-        if: matrix.mode == 'replay'
-        uses: actions/download-artifact@v4
-        with:
-          run-id: ${{ matrix.prev }}
+          run-id: ${{ matrix.run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           name: ${{ matrix.artifact }}
           path: record
-      - name: Run isolated V2 experiment without a network
+      - name: Recover synthetic depth observations then test registration without a map
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
         run: |
-          docker build -f .github/hover-check/Dockerfile -t hover-test .github/hover-check
-          docker run --rm --network none -e CASE -e MODE -e CAMERA_PATH -e SEED -e PROFILE --shm-size=1g -v "$PWD:/ws" -w /ws hover-test bash .github/drift/run.sh
-      - name: Save diagnostic records
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.mode }}-${{ matrix.variant }}-${{ matrix.camera }}-${{ matrix.profile }}-${{ matrix.seed }}-r${{ matrix.rep }}
-          path: drone/code/jetson-openvins-ego/output/forest100/
-          retention-days: 7
-          if-no-files-found: warn
+          python3 -m venv "$RUNNER_TEMP/env"
+          source "$RUNNER_TEMP/env/bin/activate"
+          pip install -q scipy numpy pyyaml
+          root="$PWD"
+          folder=("$root"/record/forest-*)
+          cd candidate/drone/code/jetson-openvins-ego
+          python "$root/.github/hover-check/rig.py"
+          python "$root/.github/drift/range-study.py" generate "${folder[0]}"
+          python "$root/.github/drift/range-study.py" refine
+          python "$root/.github/drift/range-study.py" measure "${folder[0]}"
