@@ -18,10 +18,19 @@ if [[ "$1" == copter || "$1" == original ]]; then
         git submodule update --init --recursive --jobs 4 --depth=1 modules/waf modules/mavlink modules/DroneCAN/DSDL modules/DroneCAN/pydronecan modules/DroneCAN/dronecan_dsdlc modules/DroneCAN/libcanard modules/gtest modules/gsoap
         if [[ "$1" == copter ]]; then
             fix=/ws/drone/code/jetson-openvins-ego/sim/hover_sitl/ardupilot-4.6.3-liftoff.patch
+            if [[ "${REVIEW_V2:-false}" == true ]]; then
+                fix=/ws/drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
+                test "$(git hash-object libraries/SITL/SIM_Aircraft.cpp)" = 634334404bb6083d1c833ee23a1be8064f83bed3
+            fi
             git apply --check "$fix"
             git apply "$fix"
             git diff --check
             git diff --stat
+            if [[ "${REVIEW_V2:-false}" == true ]]; then
+                new_blob=$(git hash-object libraries/SITL/SIM_Aircraft.cpp)
+                echo "Applied V2 SIM_Aircraft.cpp blob $new_blob"
+                [[ "$new_blob" == beb77b3* ]]
+            fi
             sha256sum "$fix" > "$dest/liftoff-patch.sha256"
         fi
         python3 waf configure --board sitl --no-submodule-update --disable-tests

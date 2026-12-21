@@ -39,10 +39,26 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Check out the reviewed simulation at its immutable commit
+        if: contains(github.event.head_commit.message, '[check-v2]')
+        uses: actions/checkout@v5
+        with:
+          ref: 2ef194be4abbd3633c31d713aeb38301a7ad3b73
+          persist-credentials: false
+          path: candidate
+          sparse-checkout: drone
+      - name: Stage the reviewed drone tree and verify its patch
+        if: contains(github.event.head_commit.message, '[check-v2]')
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = '2ef194be4abbd3633c31d713aeb38301a7ad3b73'
+          test "$(git hash-object candidate/drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch)" = '03ab447dc8d81db8894af9ed58a564588b177205'
+          mv drone "$RUNNER_TEMP/prior-drone"
+          mv candidate/drone drone
+          sha256sum drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
       - uses: actions/cache@v4
         id: saved
         with:
-          key: hover-focal-v1-${{ matrix.part }}-${{ hashFiles('drone/code/jetson-openvins-ego/open_vins/**','drone/code/jetson-openvins-ego/ego-planner/**','.github/hover-check/build.sh','drone/code/jetson-openvins-ego/sim/hover_sitl/ardupilot-4.6.3-liftoff.patch') }}
+          key: hover-focal-v1-${{ matrix.part }}-${{ hashFiles('drone/code/jetson-openvins-ego/open_vins/**','drone/code/jetson-openvins-ego/ego-planner/**','.github/hover-check/build.sh','drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch','drone/code/jetson-openvins-ego/sim/hover_sitl/ardupilot-4.6.3-liftoff.patch') }}
           path: .built/${{ matrix.part }}.tar
       - name: Build in Focal
         if: steps.saved.outputs.cache-hit != 'true'
@@ -50,7 +66,7 @@ jobs:
           mkdir -p .built
           image=osrf/ros:noetic-desktop-full
           if [[ "${{ matrix.part }}" == copter || "${{ matrix.part }}" == original ]]; then image=ubuntu:20.04; fi
-          docker run --rm -v "$PWD:/ws" -w /ws "$image" bash .github/hover-check/build.sh "${{ matrix.part }}"
+          docker run --rm -e REVIEW_V2=${{ contains(github.event.head_commit.message, '[check-v2]') }} -v "$PWD:/ws" -w /ws "$image" bash .github/hover-check/build.sh "${{ matrix.part }}"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.part }}
@@ -69,6 +85,22 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Check out the reviewed simulation at its immutable commit
+        if: contains(github.event.head_commit.message, '[check-v2]')
+        uses: actions/checkout@v5
+        with:
+          ref: 2ef194be4abbd3633c31d713aeb38301a7ad3b73
+          persist-credentials: false
+          path: candidate
+          sparse-checkout: drone
+      - name: Stage the reviewed drone tree and verify its patch
+        if: contains(github.event.head_commit.message, '[check-v2]')
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = '2ef194be4abbd3633c31d713aeb38301a7ad3b73'
+          test "$(git hash-object candidate/drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch)" = '03ab447dc8d81db8894af9ed58a564588b177205'
+          mv drone "$RUNNER_TEMP/prior-drone"
+          mv candidate/drone drone
+          sha256sum drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
       - uses: actions/download-artifact@v4
         with:
           pattern: linux-*
@@ -87,5 +119,83 @@ jobs:
         with:
           name: liftoff-${{ matrix.hull }}
           path: drone/code/jetson-openvins-ego/output/hover_sitl/
+          retention-days: 7
+          if-no-files-found: warn
+  ground-guards:
+    if: contains(github.event.head_commit.message, '[check-v2]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check out the reviewed simulation at its immutable commit
+        if: contains(github.event.head_commit.message, '[check-v2]')
+        uses: actions/checkout@v5
+        with:
+          ref: 2ef194be4abbd3633c31d713aeb38301a7ad3b73
+          persist-credentials: false
+          path: candidate
+          sparse-checkout: drone
+      - name: Stage the reviewed drone tree and verify its patch
+        if: contains(github.event.head_commit.message, '[check-v2]')
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = '2ef194be4abbd3633c31d713aeb38301a7ad3b73'
+          test "$(git hash-object candidate/drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch)" = '03ab447dc8d81db8894af9ed58a564588b177205'
+          mv drone "$RUNNER_TEMP/prior-drone"
+          mv candidate/drone drone
+          sha256sum drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
+      - name: Isolated 1 kHz flat-ground regression for original, V1 and V2 guards
+        run: |
+          cpp="$RUNNER_TEMP/SIM_Aircraft.cpp"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/ArduPilot/ardupilot/92b0cd788ec29406f26c6f9c31d5ceedbd1cc538/libraries/SITL/SIM_Aircraft.cpp -o "$cpp"
+          test "$(git hash-object "$cpp")" = 634334404bb6083d1c833ee23a1be8064f83bed3
+          python3 .github/hover-check/ground-guards.py "$cpp" \
+            "$RUNNER_TEMP/prior-drone/code/jetson-openvins-ego/sim/hover_sitl/ardupilot-4.6.3-liftoff.patch" \
+            drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
+  forest-v2:
+    if: contains(github.event.head_commit.message, '[check-v2]')
+    runs-on: ubuntu-24.04
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        camera: [raw, matched]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check out the reviewed simulation at its immutable commit
+        if: contains(github.event.head_commit.message, '[check-v2]')
+        uses: actions/checkout@v5
+        with:
+          ref: 2ef194be4abbd3633c31d713aeb38301a7ad3b73
+          persist-credentials: false
+          path: candidate
+          sparse-checkout: drone
+      - name: Stage the reviewed drone tree and verify its patch
+        if: contains(github.event.head_commit.message, '[check-v2]')
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = '2ef194be4abbd3633c31d713aeb38301a7ad3b73'
+          test "$(git hash-object candidate/drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch)" = '03ab447dc8d81db8894af9ed58a564588b177205'
+          mv drone "$RUNNER_TEMP/prior-drone"
+          mv candidate/drone drone
+          sha256sum drone/code/jetson-openvins-ego/sim/hover_sitl/patches/takeoff-v2.patch
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: .built
+      - name: Fly the candidate 100 m forest without GPS and report physical errors
+        run: |
+          docker build -f .github/hover-check/Dockerfile -t hover-test .github/hover-check
+          docker run --rm --network none -e CAMERA_PATH=${{ matrix.camera }} --shm-size=1g -v "$PWD:/ws" -w /ws hover-test bash .github/hover-check/forest-v2.sh
+      - name: Retain forest observations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forest-v2-${{ matrix.camera }}
+          path: drone/code/jetson-openvins-ego/output/forest100/
           retention-days: 7
           if-no-files-found: warn
