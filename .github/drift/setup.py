@@ -85,3 +85,27 @@ if "prior3" in opts:
     ros('init_static_calibrated_gyro_std',0.00003)
 if "prior5" in opts:
     ros('init_static_calibrated_gyro_std',0.000005)
+
+if 'static' in opts:
+    # Synthetic generator draws white gyro noise but has no time-varying bias.
+    ros('init_static_calibrated_gyro_std',0.000002)
+    param(imu,'gyroscope_random_walk','0.0000001')
+if 'balanced' in opts:
+    # Preserve conservative interpolation margin compared to injected accel noise.
+    param(imu,'accelerometer_noise_density','0.01')
+    param(imu,'accelerometer_random_walk','0.00005')
+if 'wide' in opts:
+    param(cfg,'num_pts',450)
+    param(cfg,'min_px_dist',8)
+    param(cfg,'max_msckf_in_update',100)
+    param(cfg,'max_slam',30)
+    param(cfg,'max_slam_in_update',20)
+if 'strong' in opts:
+    param(cfg,'up_msckf_sigma_px',2.0)
+    param(cfg,'up_slam_sigma_px',2.0)
+if 'slowbias' in opts:
+    param(imu,'accelerometer_random_walk','0.00001')
+if 'light' in opts:
+    param(cfg,'max_slam',0)
+if 'none' in opts:
+    param(cfg,'use_fej','false')

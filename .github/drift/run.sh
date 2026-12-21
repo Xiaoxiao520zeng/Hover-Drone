@@ -41,6 +41,7 @@ if [[ "$MODE" == flight ]]; then
     python3 sim/forest100/evaluate.py "$result"
     cat "$result/进度.csv" "$result/逐树净距.csv"
     python3 /ws/.github/hover-check/audit-forest.py "$result"
+    python3 /ws/.github/drift/flight-report.py "$result"
 else
     test -s "$result/replay.json"
 fi
