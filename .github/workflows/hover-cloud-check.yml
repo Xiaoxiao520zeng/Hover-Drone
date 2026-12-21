@@ -384,3 +384,61 @@ jobs:
           source "$RUNNER_TEMP/score/bin/activate"
           pip install -q numpy
           python .github/drift/independent-release.py 8
+  replay-images:
+    if: contains(github.event.head_commit.message, '[visualize-flight]')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 22
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      LIBGL_ALWAYS_SOFTWARE: "true"
+      EGL_PLATFORM: surfaceless
+      DISPLAY_LABEL: V2
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: actions/checkout@v5
+        with:
+          ref: 2fddd0deec8c012df4d3ef2f6405633a596b5a8b
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: |
+            drone/code/gazebo
+            drone/code/jetson-openvins-ego/sim/forest100
+            drone/code/jetson-openvins-ego/config
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50713920418
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: flight-release-raw-batch2-23-r1
+          path: record
+      - name: Prepare offscreen software rendering
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = '2fddd0deec8c012df4d3ef2f6405633a596b5a8b'
+          python3 -m venv "$RUNNER_TEMP/render"
+          source "$RUNNER_TEMP/render/bin/activate"
+          echo "$RUNNER_TEMP/render/bin" >> "$GITHUB_PATH"
+          pip install --quiet numpy scipy pyyaml opencv-python-headless pillow moderngl glcontext imageio-ffmpeg
+          if ! test -s /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc; then
+            sudo apt-get -qq update
+            sudo apt-get install --no-install-recommends -y -qq fonts-noto-cjk libegl1 libgl1-mesa-dri
+          fi
+          mkdir -p out
+          (cd candidate/drone/code/jetson-openvins-ego && python "$GITHUB_WORKSPACE/.github/hover-check/rig.py")
+      - name: Reconstruct only the recorded mission
+        run: |
+          python .github/drift/replay/recorded.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V2-forest-visualization
+          path: out
+          if-no-files-found: warn
+          retention-days: 30
